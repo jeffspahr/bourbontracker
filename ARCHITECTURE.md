@@ -223,6 +223,7 @@ type Config struct {
 **Key Files**:
 - `.github/workflows/inventory-refresh.yml`: Inventory refresh + alerts workflow
 - `.github/workflows/deploy-cloudflare.yml`: Frontend deploy workflow
+- `scripts/stage-inventory.sh` checks the snapshot number and both regional files before staging them. Run `bash test/stage-inventory.sh` with jq to test it offline.
 - `.github/workflows/main.yml`: Docker build/test CI pipeline
 
 ## Output Format

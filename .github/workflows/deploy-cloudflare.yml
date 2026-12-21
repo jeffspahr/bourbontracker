@@ -14,6 +14,7 @@ on:
       - 'favicon.svg'
       - 'logo*.svg'
       - 'social-preview.svg'
+      - 'scripts/stage-inventory.sh'
       - '.github/workflows/deploy-cloudflare.yml'
 
 permissions:
@@ -49,26 +50,9 @@ jobs:
           path: snapshots
 
       - name: Verify both regions from the same successful refresh
-        shell: bash
         env:
           MIN_RUN: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.run_number || 0 }}
-        run: |
-          shopt -s nullglob
-          snapshots=(snapshots/inventory-*)
-          if [[ ${#snapshots[@]} != 1 || ${snapshots[0]##*-} -lt $MIN_RUN ]]; then
-            echo "::error::Expected one inventory snapshot from refresh $MIN_RUN or later."
-            exit 1
-          fi
-          echo "Using inventory from ${snapshots[0]}"
-          mkdir deploy
-          for region in va nc; do
-            file="${snapshots[0]}/inventory-$region.json"
-            jq -se --arg region "$region" '
-              ($region | ascii_upcase) as $state |
-              length == 1 and (.[0] | type == "array" and all(.[]; .["bt.state"] == $state))
-            ' "$file" > /dev/null || { echo "::error::Missing or invalid $file"; exit 1; }
-            cp "$file" deploy/
-          done
+        run: bash scripts/stage-inventory.sh
 
       - name: Prepare deployment with embedded API key
         run: |
