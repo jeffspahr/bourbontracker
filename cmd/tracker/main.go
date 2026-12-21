@@ -181,6 +181,7 @@ func getProductsNeedingUpdate(wakeTracker *wake.Tracker, existingInventory []tra
 	// Only reuse observations made under the current listing. A type change
 	// affects the map, subscriber filters and how long the stock stays fresh.
 	productTimestamps := make(map[string]time.Time)
+	reclassified := make(map[string]bool)
 
 	for _, item := range existingInventory {
 		// Only consider NC Wake County items
@@ -190,6 +191,7 @@ func getProductsNeedingUpdate(wakeTracker *wake.Tracker, existingInventory []tra
 
 		productID := item.ProductID
 		if item.ListingType != wakeTracker.ListingType(productID) {
+			reclassified[productID] = true
 			continue
 		}
 		if ts, exists := productTimestamps[productID]; !exists || item.Timestamp.After(ts) {
@@ -206,8 +208,7 @@ func getProductsNeedingUpdate(wakeTracker *wake.Tracker, existingInventory []tra
 
 	for _, ncCode := range allProducts {
 		timestamp, exists := productTimestamps[ncCode]
-		if !exists {
-			// Never tracked before, needs update
+		if !exists || reclassified[ncCode] {
 			productsToUpdate = append(productsToUpdate, ncCode)
 			continue
 		}

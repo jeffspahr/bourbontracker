@@ -70,6 +70,22 @@ func TestProductFreshnessSelection(t *testing.T) {
 	}
 }
 
+func TestMixedWakeListingsRefreshEntireProduct(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "products.json")
+	writeFile(t, path, `[{"nc_code":"00026","brand_name":"Fixture","listing_type":"Listed"}]`)
+	tr, err := wake.New(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := []tracker.InventoryItem{
+		{ProductID: "00026", State: "NC", County: "Wake", StoreID: "A", ListingType: "Allocation", Timestamp: time.Now()},
+		{ProductID: "00026", State: "NC", County: "Wake", StoreID: "B", ListingType: "Listed", Timestamp: time.Now()},
+	}
+	if got := getProductsNeedingUpdate(tr, items); !reflect.DeepEqual(got, []string{"00026"}) {
+		t.Fatalf("kept stale listings for one store: %v", got)
+	}
+}
+
 func TestMergeInventoryUsesSuccessfulSelectionIncludingZeroStock(t *testing.T) {
 	old := []tracker.InventoryItem{
 		{ProductID: "A", State: "NC", County: "Wake", Quantity: 7},
