@@ -98,14 +98,14 @@
 <body>
   <div class="header">
     <h1>🥃 Cask Watch Alert</h1>
-    <p style="margin: 10px 0 0 0; font-size: 16px;">New Allocations Found</p>
+    <p style="margin: 10px 0 0 0; font-size: 16px;">Inventory Updates</p>
   </div>
 
   <div class="content">
     <p class="intro">Hi {{.SubscriberID}},</p>
 
     <div class="summary">
-      {{.TotalChanges}} New Allocation Item{{if ne .TotalChanges 1}}s{{end}} Detected
+      {{.TotalChanges}} Inventory Update{{if ne .TotalChanges 1}}s{{end}} Detected
     </div>
 
     {{range .Items}}
@@ -113,7 +113,7 @@
       <div class="product-name">{{.ProductName}}</div>
       <div class="store-info">
         <div>📍 <strong>Store:</strong> {{.StoreID}}</div>
-        <div>📊 <strong>Quantity:</strong> <span class="quantity">{{.Quantity}} bottle{{if ne .Quantity 1}}s{{end}}</span></div>
+        <div>📊 <strong>Quantity:</strong> <span class="quantity">{{.Quantity}} bottle{{if ne .Quantity 1}}s{{end}} {{if .PreviousQuantity}}(up from {{.PreviousQuantity}}){{else}}(new at this store){{end}}</span></div>
         {{if .ListingType}}<div>🏷️ <strong>Type:</strong> {{.ListingType}}</div>{{end}}
         <div>🗺️ <strong>Location:</strong> {{.State}}{{if .County}} - {{.County}} County{{end}}</div>
       </div>

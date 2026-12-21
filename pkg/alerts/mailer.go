@@ -8,9 +8,9 @@ import (
 	"html/template"
 	"log"
 	"os"
+	texttemplate "text/template"
 	"time"
 
-	"github.com/jeffspahr/bourbontracker/pkg/tracker"
 	"github.com/mailgun/mailgun-go/v4"
 )
 
@@ -23,14 +23,14 @@ type Mailer struct {
 	fromEmail string
 	fromName  string
 	htmlTmpl  *template.Template
-	textTmpl  *template.Template
+	textTmpl  *texttemplate.Template
 }
 
 // EmailData represents the data passed to email templates
 type EmailData struct {
 	SubscriberID string
 	TotalChanges int
-	Items        []tracker.InventoryItem
+	Items        []AlertItem
 	Timestamp    string
 }
 
@@ -53,7 +53,7 @@ func NewMailer(fromEmail, fromName string) (*Mailer, error) {
 		return nil, fmt.Errorf("failed to load HTML template: %w", err)
 	}
 
-	textTmpl, err := template.ParseFS(templateFS, "templates/new_allocations.txt")
+	textTmpl, err := texttemplate.ParseFS(templateFS, "templates/new_allocations.txt")
 	if err != nil {
 		return nil, fmt.Errorf("failed to load text template: %w", err)
 	}
@@ -73,7 +73,7 @@ func NewMailer(fromEmail, fromName string) (*Mailer, error) {
 }
 
 // SendAlert sends an alert email to a subscriber via Mailgun
-func (m *Mailer) SendAlert(subscriber Subscriber, items []tracker.InventoryItem) error {
+func (m *Mailer) SendAlert(subscriber Subscriber, items []AlertItem) error {
 	if len(items) == 0 {
 		return nil // Nothing to send
 	}
@@ -98,43 +98,39 @@ func (m *Mailer) SendAlert(subscriber Subscriber, items []tracker.InventoryItem)
 		return fmt.Errorf("failed to render text template: %w", err)
 	}
 
-	// Build email subject
-	subject := fmt.Sprintf("Cask Watch Alert: %d New Allocation Item%s",
-		len(items), pluralize(len(items)))
-
 	// Send via Mailgun
-	if err := m.send(subscriber.Email, subject, htmlBody.String(), textBody.String()); err != nil {
-		return fmt.Errorf("failed to send email to %s: %w", subscriber.Email, err)
+	if err := m.send(subscriber.Email, Subject(len(items)), htmlBody.String(), textBody.String()); err != nil {
+		return fmt.Errorf("failed to send email to subscriber %s: %w", subscriber.ID, err)
 	}
 
-	log.Printf("Sent alert to %s (%d items)", subscriber.Email, len(items))
+	log.Printf("Sent alert to subscriber %s (%d items)", subscriber.ID, len(items))
 	return nil
 }
 
 // SendAlertBatch sends alerts to multiple subscribers with rate limiting
-func (m *Mailer) SendAlertBatch(subscribers []Subscriber, itemsPerSubscriber map[string][]tracker.InventoryItem) error {
+func (m *Mailer) SendAlertBatch(subscribers []Subscriber, itemsPerSubscriber map[string][]AlertItem) error {
 	sentCount := 0
 	errorCount := 0
 
 	for _, sub := range subscribers {
+		if !sub.Enabled {
+			continue
+		}
 		items, ok := itemsPerSubscriber[sub.ID]
 		if !ok || len(items) == 0 {
 			continue // No items for this subscriber
 		}
 
+		if sentCount+errorCount > 0 {
+			time.Sleep(500 * time.Millisecond)
+		}
 		if err := m.SendAlert(sub, items); err != nil {
-			log.Printf("ERROR: Failed to send alert to %s: %v", sub.Email, err)
+			log.Printf("ERROR: %v", err)
 			errorCount++
 			continue
 		}
 
 		sentCount++
-
-		// Rate limiting: small delay between emails to respect Mailgun limits
-		// Mailgun sandbox: 300 emails/day, production varies by plan
-		if sentCount < len(subscribers) {
-			time.Sleep(500 * time.Millisecond)
-		}
 	}
 
 	log.Printf("Alert batch complete: %d sent, %d errors", sentCount, errorCount)
@@ -171,10 +167,11 @@ func (m *Mailer) send(to, subject, htmlBody, textBody string) error {
 	return nil
 }
 
-// pluralize returns "s" if count != 1, otherwise empty string
-func pluralize(count int) string {
+// Subject is shared by dry-run previews and delivered emails.
+func Subject(count int) string {
+	label := "updates"
 	if count == 1 {
-		return ""
+		label = "update"
 	}
-	return "s"
+	return fmt.Sprintf("Cask Watch Alert: %d inventory %s", count, label)
 }

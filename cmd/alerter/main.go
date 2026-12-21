@@ -1,10 +1,8 @@
 package main
 
 import (
-	"encoding/json"
 	"flag"
 	"fmt"
-	"io/ioutil"
 	"log"
 	"os"
 
@@ -18,27 +16,26 @@ var (
 	currentVAFile     = flag.String("current-va", "", "Path to current VA inventory JSON")
 	currentNCFile     = flag.String("current-nc", "", "Path to current NC inventory JSON")
 	subscriptionsFile = flag.String("subscriptions", "", "Path to subscriptions config file")
+	validateOnly      = flag.Bool("validate-config", false, "Validate subscriptions and exit without sending")
 	dryRun            = flag.Bool("dry-run", false, "Print email preview instead of sending")
 )
 
 func main() {
 	flag.Parse()
 
-	// Load inventories
-	previousVA := loadInventory(*previousVAFile)
-	previousNC := loadInventory(*previousNCFile)
-	currentVA := loadInventory(*currentVAFile)
-	currentNC := loadInventory(*currentNCFile)
-
-	// Combine VA and NC inventories
-	previous := append(previousVA, previousNC...)
-	current := append(currentVA, currentNC...)
-
-	// Skip alerts if no previous inventory (avoid spam on first run)
-	if len(previous) == 0 {
-		log.Println("No previous inventory - skipping alerts on first run")
+	if *validateOnly {
+		config, err := alerts.LoadConfig(*subscriptionsFile)
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Printf("Valid config: %d subscribers (%d enabled)\n", len(config.Subscribers), len(alerts.GetEnabledSubscribers(config)))
 		return
 	}
+
+	previousVA, currentVA := regionPair("VA", *previousVAFile, *currentVAFile)
+	previousNC, currentNC := regionPair("NC", *previousNCFile, *currentNCFile)
+	previous := append(previousVA, previousNC...)
+	current := append(currentVA, currentNC...)
 
 	// Detect changes
 	changes := alerts.DetectChanges(previous, current)
@@ -46,8 +43,8 @@ func main() {
 	log.Printf("Detected %d new items, %d removed items, %d quantity changes",
 		len(changes.NewItems), len(changes.RemovedItems), len(changes.QuantityChanges))
 
-	if len(changes.NewItems) == 0 {
-		log.Println("No new items detected - no alerts to send")
+	if len(changes.NewItems) == 0 && len(changes.QuantityChanges) == 0 {
+		log.Println("No new items or quantity changes detected - no alerts to send")
 		return
 	}
 
@@ -63,6 +60,10 @@ func main() {
 		log.Fatalf("Failed to load subscriptions config: %v", err)
 	}
 
+	if !config.Mailgun.Enabled && !*dryRun {
+		log.Println("Mail delivery disabled in subscriptions config")
+		return
+	}
 	subscribers := alerts.GetEnabledSubscribers(config)
 	log.Printf("Loaded %d enabled subscriber(s)", len(subscribers))
 
@@ -72,11 +73,11 @@ func main() {
 	}
 
 	// Filter changes for each subscriber based on their preferences
-	itemsPerSubscriber := make(map[string][]tracker.InventoryItem)
+	itemsPerSubscriber := make(map[string][]alerts.AlertItem)
 	totalMatches := 0
 
 	for _, sub := range subscribers {
-		filtered := alerts.FilterForSubscriber(changes.NewItems, sub.Preferences)
+		filtered := changes.ForSubscriber(sub.Preferences)
 		if len(filtered) > 0 {
 			itemsPerSubscriber[sub.ID] = filtered
 			totalMatches += len(filtered)
@@ -101,11 +102,14 @@ func main() {
 			}
 
 			fmt.Printf("\n--- Email for %s (%s) ---\n", sub.ID, sub.Email)
-			fmt.Printf("Subject: Cask Watch Alert: %d New Allocation Item%s\n",
-				len(items), pluralize(len(items)))
+			fmt.Printf("Subject: %s\n", alerts.Subject(len(items)))
 			fmt.Printf("Items:\n")
 			for _, item := range items {
-				fmt.Printf("  - %s (%s, %d bottles)\n", item.ProductName, item.StoreID, item.Quantity)
+				change := "new at store"
+				if item.PreviousQuantity > 0 {
+					change = fmt.Sprintf("up from %d", item.PreviousQuantity)
+				}
+				fmt.Printf("  - %s (%s, %d bottles, %s)\n", item.ProductName, item.StoreID, item.Quantity, change)
 			}
 		}
 		return
@@ -126,32 +130,21 @@ func main() {
 	log.Println("Alert batch complete")
 }
 
-// loadInventory loads inventory from a JSON file
-func loadInventory(filePath string) []tracker.InventoryItem {
-	if filePath == "" {
-		return []tracker.InventoryItem{}
+// Compare regions independently so a missing baseline never turns an entire
+// state's current inventory into new arrivals.
+func regionPair(state, previousPath, currentPath string) ([]tracker.InventoryItem, []tracker.InventoryItem) {
+	if previousPath == "" || currentPath == "" {
+		return nil, nil
 	}
-
-	data, err := ioutil.ReadFile(filePath)
+	previous, err := tracker.ReadInventory(previousPath, state)
 	if err != nil {
-		// File might not exist (first run or tracker failure)
-		log.Printf("Warning: Could not read %s: %v", filePath, err)
-		return []tracker.InventoryItem{}
+		log.Printf("Skipping %s alerts, previous inventory unavailable: %v", state, err)
+		return nil, nil
 	}
-
-	var items []tracker.InventoryItem
-	if err := json.Unmarshal(data, &items); err != nil {
-		log.Printf("Warning: Could not parse %s: %v", filePath, err)
-		return []tracker.InventoryItem{}
+	current, err := tracker.ReadInventory(currentPath, state)
+	if err != nil {
+		log.Printf("Skipping %s alerts, current inventory unavailable: %v", state, err)
+		return nil, nil
 	}
-
-	return items
-}
-
-// pluralize returns "s" if count != 1, otherwise empty string
-func pluralize(count int) string {
-	if count == 1 {
-		return ""
-	}
-	return "s"
+	return previous, current
 }

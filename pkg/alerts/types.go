@@ -11,6 +11,12 @@ type ComparisonResult struct {
 	QuantityChanges []QuantityChange        // Quantity increased/decreased
 }
 
+// AlertItem includes the previous count for restocks. New arrivals have no previous stock.
+type AlertItem struct {
+	tracker.InventoryItem
+	PreviousQuantity int
+}
+
 // QuantityChange represents a change in quantity for an existing product-store combination
 type QuantityChange struct {
 	Item        tracker.InventoryItem
@@ -35,7 +41,7 @@ type Preferences struct {
 	Products     []string `json:"products"`      // Product name patterns (supports "*" wildcard)
 	ProductIDs   []string `json:"product_ids"`   // Explicit product code filters
 	MinQuantity  int      `json:"min_quantity"`  // Minimum quantity to trigger alert
-	AlertOn      AlertOn  `json:"alert_on"`      // What changes trigger alerts
+	AlertOn      *AlertOn `json:"alert_on"`      // What changes trigger alerts
 }
 
 // AlertOn defines what types of changes trigger alerts
