@@ -89,11 +89,11 @@ func TestTrackRecoversTransientFailure(t *testing.T) {
 		err        error
 		elapsed    time.Duration
 	}{
-		{"unavailable", 503, "", nil, 3 * time.Second},
+		{"unavailable", 503, "", nil, 2 * time.Second},
 		{"HTTP date", 503, "date", nil, 9 * time.Second},
-		{"malformed header", 429, "unknown", nil, 3 * time.Second},
-		{"timeout", 0, "", os.ErrDeadlineExceeded, 3 * time.Second},
-		{"connection dropped", 0, "", io.ErrUnexpectedEOF, 3 * time.Second},
+		{"malformed header", 429, "unknown", nil, 2 * time.Second},
+		{"timeout", 0, "", os.ErrDeadlineExceeded, 2 * time.Second},
+		{"connection dropped", 0, "", io.ErrUnexpectedEOF, 2 * time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -130,23 +130,68 @@ func TestTrackRecoversTransientFailure(t *testing.T) {
 func TestSharedRateLimit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
-		var calls atomic.Int32
-		tr := lookupTracker([]string{"A", "B", "C", "D"}, func(r *http.Request) (*http.Response, error) {
-			n := calls.Add(1)
+		var mu sync.Mutex
+		var starts []time.Duration
+		codes := strings.Fields("A B C D E F G H I J K L M N")
+		tr := lookupTracker(codes, func(r *http.Request) (*http.Response, error) {
+			mu.Lock()
+			starts = append(starts, time.Since(start))
+			n := len(starts)
+			mu.Unlock()
 			if n == 1 {
-				// Let a different worker finish and start the fourth product's initial wait.
+				// Other workers are already waiting when the first response arrives.
 				time.Sleep(250 * time.Millisecond)
 				resp := response(429, "slow down")
 				resp.Header.Set("Retry-After", "5")
 				return resp, nil
 			}
-			if elapsed := time.Since(start); n > 3 && elapsed < 6250*time.Millisecond {
-				t.Errorf("request during shared pause at %v", elapsed)
-			}
 			return response(200, noMatchHTML), nil
 		})
-		if _, err := tr.Track(); err != nil || calls.Load() != 5 {
-			t.Fatalf("calls=%d, err=%v", calls.Load(), err)
+		if _, err := tr.Track(); err != nil || len(starts) != len(codes)+1 {
+			t.Fatalf("starts=%v, err=%v", starts, err)
+		}
+		if starts[1]-starts[0] < 5250*time.Millisecond {
+			t.Errorf("ignored server cooldown: %v", starts)
+		}
+		for i := 2; i < len(starts); i++ {
+			// One worker may already be waiting at the slower rate when
+			// the tenth success arrives. Subsequent starts must recover.
+			gap := starts[i] - starts[i-1]
+			if gap < 750*time.Millisecond || (i <= 10 && gap < 1500*time.Millisecond) ||
+				(i >= 12 && gap != 750*time.Millisecond) {
+				t.Fatalf("unexpected gap before request %d = %v, starts=%v", i+1, gap, starts)
+			}
+		}
+	})
+}
+
+func TestOverlappingRateLimitsExtendPause(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		var calls atomic.Int32
+		tr := lookupTracker([]string{"A", "B", "C", "D"}, func(r *http.Request) (*http.Response, error) {
+			n := calls.Add(1)
+			switch n {
+			case 1, 2:
+				resp := response(429, "slow down")
+				if n == 1 {
+					time.Sleep(time.Second) // second request already in flight
+					resp.Header.Set("Retry-After", "8")
+				} else {
+					time.Sleep(time.Second)
+					resp.Header.Set("Retry-After", "10")
+				}
+				return resp, nil
+			default:
+				if elapsed := time.Since(start); elapsed < 11750*time.Millisecond+time.Duration(n-3)*3*time.Second {
+					t.Errorf("request %d started too soon at %v", n, elapsed)
+				}
+				return response(200, noMatchHTML), nil
+			}
+		})
+		_, stats, err := tr.TrackWithStats(context.Background())
+		if err != nil || calls.Load() != 6 || stats.Requests != 6 || stats.Retries != 2 || stats.RateLimited != 2 || stats.Cooldown != 10750*time.Millisecond {
+			t.Fatalf("calls=%d, stats=%+v, err=%v", calls.Load(), stats, err)
 		}
 	})
 }
@@ -203,7 +248,7 @@ func TestTrackCancelsOtherRequestsOnFailure(t *testing.T) {
 			return nil, r.Context().Err()
 		})
 		items, err := tr.Track()
-		if items != nil || err == nil || !strings.Contains(err.Error(), "403") || calls.Load() != 3 || time.Since(start) != time.Second {
+		if items != nil || err == nil || !strings.Contains(err.Error(), "403") || calls.Load() != 3 || time.Since(start) != 1500*time.Millisecond {
 			t.Fatalf("calls=%d, elapsed=%v, items=%v, err=%v", calls.Load(), time.Since(start), items, err)
 		}
 	})
@@ -231,7 +276,8 @@ func TestTrackRejectsPartialRefresh(t *testing.T) {
 		if err == nil || items != nil || !strings.Contains(err.Error(), "incomplete refresh: product failed:") {
 			t.Fatalf("partial refresh accepted: items=%v err=%v", items, err)
 		}
-		if attempts != 3 || time.Since(start) != 7*time.Second {
+		// Either selected product can receive the first slot.
+		if attempts != 3 || time.Since(start) < 6*time.Second || time.Since(start) > 6750*time.Millisecond {
 			t.Fatalf("attempts=%d, elapsed=%v", attempts, time.Since(start))
 		}
 	})

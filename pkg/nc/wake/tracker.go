@@ -3,11 +3,9 @@ package wake
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -15,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/PuerkitoBio/goquery"
@@ -127,9 +124,15 @@ func (t *Tracker) Track() ([]tracker.InventoryItem, error) {
 
 // TrackContext cancels outstanding searches as soon as a complete snapshot is impossible.
 func (t *Tracker) TrackContext(ctx context.Context) ([]tracker.InventoryItem, error) {
+	items, _, err := t.TrackWithStats(ctx)
+	return items, err
+}
+
+// TrackWithStats returns request totals even when the scan is incomplete.
+func (t *Tracker) TrackWithStats(ctx context.Context) ([]tracker.InventoryItem, tracker.RequestStats, error) {
 	for code := range t.productsToTrack {
 		if _, ok := t.products[code]; !ok {
-			return nil, fmt.Errorf("unknown selected product %q", code)
+			return nil, tracker.RequestStats{}, fmt.Errorf("unknown selected product %q", code)
 		}
 	}
 	codes := make(chan string, len(t.products))
@@ -142,13 +145,13 @@ func (t *Tracker) TrackContext(ctx context.Context) ([]tracker.InventoryItem, er
 	count := len(codes)
 	if count == 0 {
 		log.Print("No products need updating (all data is fresh)")
-		return []tracker.InventoryItem{}, nil
+		return []tracker.InventoryItem{}, tracker.RequestStats{}, nil
 	}
 
 	log.Printf("Searching %d/%d products", count, len(t.products))
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	var pause requestPause
+	pacer := newRequestPacer()
 	var workers sync.WaitGroup
 	var mu sync.Mutex
 	var inventory []tracker.InventoryItem
@@ -156,7 +159,7 @@ func (t *Tracker) TrackContext(ctx context.Context) ([]tracker.InventoryItem, er
 	for range min(maxConcurrent, count) {
 		workers.Go(func() {
 			for code := range codes {
-				items, err := t.searchProduct(ctx, &pause, code)
+				items, err := t.searchProduct(ctx, pacer, code)
 				if err != nil {
 					cancel(fmt.Errorf("incomplete refresh: product %s: %w", code, err))
 					return
@@ -172,78 +175,21 @@ func (t *Tracker) TrackContext(ctx context.Context) ([]tracker.InventoryItem, er
 	}
 	workers.Wait()
 	if err := context.Cause(ctx); err != nil {
-		return nil, err
+		return nil, pacer.summary(), err
 	}
-	return inventory, nil
-}
-
-// A rate limit applies to the whole scan. Workers recheck after waking because
-// another response might have extended the pause while they were waiting.
-type requestPause struct {
-	mu    sync.Mutex
-	until time.Time
-}
-
-func (p *requestPause) extend(delay time.Duration) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if until := time.Now().Add(delay); until.After(p.until) {
-		p.until = until
-	}
-}
-
-func (p *requestPause) wait(ctx context.Context, delay time.Duration) error {
-	next := time.Now().Add(delay)
-	for {
-		p.mu.Lock()
-		if p.until.After(next) {
-			next = p.until
-		}
-		p.mu.Unlock()
-		if deadline, ok := ctx.Deadline(); ok && !next.Before(deadline) {
-			return fmt.Errorf("retry delay exceeds lookup deadline")
-		}
-		wait := time.Until(next)
-		if wait <= 0 {
-			return ctx.Err()
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(wait):
-		}
-	}
-}
-
-func retryAfter(header string) time.Duration {
-	header = strings.TrimSpace(header)
-	// ParseUint saturates at the 32-bit limit, well beyond the lookup deadline.
-	if seconds, err := strconv.ParseUint(header, 10, 32); err == nil || errors.Is(err, strconv.ErrRange) {
-		return time.Duration(seconds) * time.Second
-	}
-	if date, err := http.ParseTime(header); err == nil {
-		return time.Until(date)
-	}
-	return 0
-}
-
-func transientNetworkError(err error) bool {
-	var netErr net.Error
-	return errors.As(err, &netErr) && netErr.Timeout() ||
-		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
-		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE)
+	return inventory, pacer.summary(), nil
 }
 
 // This POST only reads stock. Rebuild the form for each attempt and never retry
 // a 200 response whose HTML fails the inventory checks.
-func (t *Tracker) searchProduct(ctx context.Context, pause *requestPause, code string) ([]tracker.InventoryItem, error) {
+func (t *Tracker) searchProduct(ctx context.Context, pacer *requestPacer, code string) ([]tracker.InventoryItem, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 
 	const maxAttempts = 3
-	delay := time.Second
+	var delay time.Duration // The shared pacer controls every initial lookup.
 	for attempt := 1; ; attempt++ {
-		if err := pause.wait(ctx, delay); err != nil {
+		if err := pacer.wait(ctx, delay, attempt > 1); err != nil {
 			return nil, err
 		}
 		resp, err := t.requestProduct(ctx, code)
@@ -252,27 +198,26 @@ func (t *Tracker) searchProduct(ctx context.Context, pause *requestPause, code s
 			body, err = io.ReadAll(resp.Body)
 			resp.Body.Close()
 			if err == nil {
-				return t.parseSearchResults(code, t.products[code], string(body))
+				items, err := t.parseSearchResults(code, t.products[code], string(body))
+				if err == nil {
+					pacer.response(http.StatusOK, 0, 0)
+				}
+				return items, err
 			}
 		}
-		delay *= 2
+		delay = time.Second << attempt // Retry after two, then four seconds.
 		if err != nil {
-			if ctx.Err() != nil || !transientNetworkError(err) {
+			pacer.response(0, 0, 0)
+			if ctx.Err() != nil || !tracker.TransientNetworkError(err) {
 				return nil, err
 			}
 		} else {
 			resp.Body.Close()
 			err = fmt.Errorf("unexpected status code: %d", resp.StatusCode)
-			switch resp.StatusCode {
-			case http.StatusRequestTimeout, http.StatusTooManyRequests, http.StatusInternalServerError,
-				http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
-				serverDelay := retryAfter(resp.Header.Get("Retry-After"))
-				if resp.StatusCode == http.StatusTooManyRequests || serverDelay > 0 {
-					pause.extend(max(delay, serverDelay))
-				}
-			default:
+			if !tracker.TransientStatus(resp.StatusCode) {
 				return nil, err
 			}
+			pacer.response(resp.StatusCode, tracker.RetryAfter(resp.Header.Get("Retry-After")), delay)
 		}
 		if attempt >= maxAttempts {
 			return nil, fmt.Errorf("failed after %d attempts: %w", attempt, err)
