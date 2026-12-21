@@ -159,13 +159,13 @@ jobs:
           IMAGE_TAG=$(echo "${{ steps.meta.outputs.tags }}" | head -n1)
           echo "Checking OCI labels..."
 
-          # Extract and verify labels
-          docker inspect $IMAGE_TAG --format='{{json .Config.Labels}}' | jq -e '
+          LABELS=$(docker image inspect --platform=${{ matrix.platform }} --format='{{json .Config.Labels}}' "$IMAGE_TAG")
+          jq . <<< "$LABELS"
+          jq -e '
             .["org.opencontainers.image.source"] and
             .["org.opencontainers.image.revision"] and
             .["org.opencontainers.image.licenses"] and
             .["org.opencontainers.image.title"]
-          ' || (echo "✗ Required OCI labels missing" && exit 1)
+          ' <<< "$LABELS" || (echo "✗ Required OCI labels missing" && exit 1)
 
           echo "✓ All required OCI labels present"
-          docker inspect $IMAGE_TAG --format='{{json .Config.Labels}}' | jq
