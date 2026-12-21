@@ -80,7 +80,7 @@ function application(fetch) {
     };
     getElement('error').hidden = true;
     getElement('product-dropdown').style.display = 'none';
-    const map = { fitBounds() {}, setZoom() {}, getZoom: () => 7 };
+    const map = { fitBounds() {}, setCenter(position) { this.center = position; }, setZoom(zoom) { this.zoom = zoom; } };
     const context = vm.createContext({
         console: { log() {}, error() {}, warn() {} },
         URLSearchParams,
@@ -123,7 +123,7 @@ test('changing region removes unavailable product selections and refreshes chips
         inventoryItem(url.includes('-va.') ? 'VA' : 'NC', url.includes('-va.') ? 'va-only' : 'nc-only')
     ]));
     await app.run('loadInventory()');
-    app.run("toggleProduct('va-only')");
+    app.run("toggleProduct('VA:va-only')");
     assert.equal(app.run('selectedProducts.size'), 1);
     app.getElement('region-select').value = 'NC';
     await app.run('filterByRegion()');
@@ -131,7 +131,7 @@ test('changing region removes unavailable product selections and refreshes chips
     assert.equal(app.getElement('selected-products').children.length, 0);
     assert.equal(app.run("allInventory[0]['bt.state']"), 'NC');
     assert.equal(String(app.getElement('stores-count').textContent), '1');
-    assert.doesNotThrow(() => app.run("toggleProduct('nc-only')"));
+    assert.doesNotThrow(() => app.run("toggleProduct('NC:nc-only')"));
 });
 
 test('late inventory responses cannot replace the most recently selected region', async () => {
@@ -152,7 +152,7 @@ test('late inventory responses cannot replace the most recently selected region'
     await firstLoad;
     assert.equal(app.run('selectedRegion'), 'NC');
     assert.equal(app.run("allInventory[0]['bt.state']"), 'NC');
-    assert.equal(app.run("Object.hasOwn(allProducts, 'va-only')"), false);
+    assert.equal(app.run("Object.hasOwn(allProducts, 'VA:va-only')"), false);
     assert.equal(app.getElement('loading').style.display, 'none');
 });
 
@@ -163,7 +163,7 @@ test('failed loads remove stale markers and a later successful load clears the e
         return response([inventoryItem('VA', 'va-only')]);
     });
     await app.run('loadInventory()');
-    app.run("toggleProduct('va-only')");
+    app.run("toggleProduct('VA:va-only')");
     assert.equal(app.getElement('selected-products').children.length, 1);
     const oldMarker = app.run('markers[0]');
     assert.ok(oldMarker);
@@ -194,13 +194,13 @@ test('failed loads remove stale markers and a later successful load clears the e
 test('empty filtered results retain inventory freshness without displaying Invalid Date', () => {
     const app = application(async () => response([]));
     app.context.fixture = [inventoryItem('VA', 'va-only')];
-    app.run('allInventory = fixture; updateStats(allInventory)');
+    app.run('allInventory = fixture; updateFreshness(); updateStats(allInventory)');
     const freshness = String(app.getElement('last-updated').textContent);
     app.run('updateStats([])');
     assert.equal(String(app.getElement('total-items').textContent), '0');
     assert.equal(String(app.getElement('last-updated').textContent), freshness);
     assert.doesNotMatch(freshness, /Invalid Date/);
-    app.run('allInventory = []; updateStats([])');
+    app.run('allInventory = []; updateFreshness(); updateStats([])');
     assert.doesNotMatch(String(app.getElement('last-updated').textContent), /Invalid Date/);
 });
 
@@ -211,7 +211,7 @@ test('stores with identical IDs in different states count separately', () => {
         inventoryItem('NC', 'nc-only', '100'),
         inventoryItem('VA', 'va-other', '100')
     ];
-    app.run('allInventory = fixture; updateStats(allInventory)');
+    app.run('allInventory = fixture; updateFreshness(); updateStats(allInventory)');
     assert.equal(String(app.getElement('stores-count').textContent), '2');
 });
 
@@ -242,4 +242,158 @@ test('mobile search scrolls into view once and stays open through a label tap', 
     assert.equal(dropdown.style.display, 'block');
     listeners.click({ target: app.getElement('map') });
     assert.equal(dropdown.style.display, 'none');
+});
+
+test('All Regions shows partial results, identifies failed sources and recovers on retry', async () => {
+    for (const fail of [
+        () => ({ ok: false }),
+        () => { throw new Error('Offline'); },
+        () => response(null),
+        () => response([{}])
+    ]) {
+        let broken = true;
+        const app = application(async url => {
+            if (url.includes('-va.')) return broken ? fail() : response([inventoryItem('VA', 'va')]);
+            return response([inventoryItem('NC', 'nc')]);
+        });
+        app.run("selectedRegion = 'all'");
+        await app.run('loadInventory()');
+        assert.equal(app.getElement('partial-results').hidden, false);
+        assert.match(app.getElement('partial-message').textContent, /Virginia/);
+        assert.equal(String(app.getElement('total-items').textContent), '3');
+        assert.equal(app.getElement('error').hidden, true);
+        broken = false;
+        await app.run('loadInventory()');
+        assert.equal(app.getElement('partial-results').hidden, true);
+        assert.equal(String(app.getElement('total-items').textContent), '6');
+    }
+});
+
+test('listing changes discard incompatible selections and stale search text', async () => {
+    const inventory = JSON.parse(fs.readFileSync(path.join(__dirname, 'new-inventory-nc.json')));
+    const app = application(async () => response(inventory));
+    app.run("selectedRegion = 'NC'");
+    await app.run('loadInventory()');
+    app.getElement('product-search').value = 'Jim Beam';
+    app.run('selectAllProducts()');
+    assert.equal(app.run('selectedProducts.size'), 1);
+    app.getElement('listing-select').value = 'Allocation';
+    app.run('filterByListing()');
+    assert.equal(app.getElement('product-search').value, '');
+    assert.equal(app.run('selectedProducts.size'), 0);
+    assert.equal(app.getElement('selected-products').children.length, 0);
+    assert.equal(String(app.getElement('total-items').textContent), '6');
+    app.getElement('product-search').value = '  blantons ';
+    app.run('selectAllProducts()');
+    assert.equal(app.run('selectedProducts.size'), 1);
+    app.getElement('listing-select').value = 'all';
+    app.run('filterByListing()');
+    assert.equal(app.run('selectedProducts.size'), 1);
+    assert.equal(String(app.getElement('total-items').textContent), '6');
+});
+
+test('same product code in different regions has independent selections', async () => {
+    const app = application(async url => response([inventoryItem(url.includes('-va.') ? 'VA' : 'NC', '42')]));
+    app.run("selectedRegion = 'all'");
+    await app.run('loadInventory()');
+    assert.equal(String(app.getElement('unique-products').textContent), '2');
+    app.getElement('product-search').value = 'NC product';
+    app.run('selectAllProducts()');
+    assert.equal(String(app.getElement('total-items').textContent), '3');
+});
+
+test('inventory remains browsable with a failed map or missing coordinates', async () => {
+    const missingLocation = { ...inventoryItem('VA', 'one'), 'geo.location': { lat: 0, lon: 0 } };
+    const app = application(async () => response([missingLocation, inventoryItem('VA', 'two', '200')]));
+    await app.run('loadInventory()');
+    assert.equal(app.run('markers.length'), 1);
+    assert.equal(app.getElement('location-notice').hidden, false);
+    app.run('mapFailed()');
+    assert.equal(app.getElement('store-list').hidden, false);
+    assert.equal(app.getElement('store-list').children.length, 2);
+    assert.equal(app.getElement('map-notice').hidden, false);
+    await app.run('loadInventory()');
+    assert.equal(app.getElement('map-notice').hidden, false);
+    assert.equal(app.getElement('store-list').children.length, 2);
+    assert.equal(app.getElement('product-search').disabled, false);
+});
+
+test('search never matches a code across the product name and ID boundary', async () => {
+    const app = application(async () => response([
+        { ...inventoryItem('VA', '21517'), 'bt.productName': 'Spiced 100' },
+        { ...inventoryItem('VA', '00215'), 'bt.productName': 'Glendronach' }
+    ]));
+    await app.run('loadInventory()');
+    app.getElement('product-search').value = '00215';
+    app.run('selectAllProducts()');
+    assert.equal(app.run('selectedProducts.size'), 1);
+    assert.equal(app.run("selectedProducts.has('VA:00215')"), true);
+});
+
+test('a slow Maps script preserves the open store list and its focus', async () => {
+    const app = application(async () => response([inventoryItem('VA', '42')]));
+    app.run('map = undefined');
+    await app.run('loadInventory()');
+    const list = app.getElement('store-list');
+    const first = list.children[0];
+    app.context.document.activeElement = first.children[0];
+    app.context.google.maps.Map = class { constructor() { return app.context.testMap; } };
+    app.context.google.maps.InfoWindow = class { close() {} };
+    app.context.google.maps.MapTypeControlStyle = {};
+    app.context.google.maps.ControlPosition = {};
+    app.run('initMap()');
+    assert.equal(list.hidden, false);
+    assert.equal(list.children[0], first);
+    app.run('toggleView()');
+    assert.equal(list.hidden, true);
+    assert.equal(app.run('markers.length'), 1);
+    assert.equal(app.context.testMap.zoom, 14);
+});
+
+test('bulk selection stays compact and closing the picker releases option controls', async () => {
+    const app = application(async () => response(Array.from({ length: 100 }, (_, i) => inventoryItem('VA', String(i)))));
+    await app.run('loadInventory()');
+    app.run("handleProductSearch({target: document.getElementById('product-search')})");
+    assert.equal(app.getElement('product-dropdown').children.length, 101);
+    app.run('selectAllProducts()');
+    assert.equal(app.run('selectedProducts.size'), 100);
+    assert.equal(app.getElement('product-dropdown').children.length, 0);
+    const summary = app.getElement('selected-products').children;
+    assert.equal(summary.length, 1);
+    assert.match(summary[0].textContent, /100 selected/);
+});
+
+test('Escape dismisses the picker without triggering the native search clear action', async () => {
+    const app = application(async () => response([inventoryItem('VA', '42')]));
+    let keydown;
+    const container = app.getElement('product-filter-container');
+    container.addEventListener = (event, listener) => { if (event === 'keydown') keydown = listener; };
+    await app.run('loadInventory()');
+    const search = app.getElement('product-search');
+    search.value = '42';
+    app.run("handleProductSearch({ target: document.getElementById('product-search') })");
+    let prevented = false;
+    keydown({ key: 'Escape', preventDefault() { prevented = true; } });
+    assert.equal(prevented, true);
+    assert.equal(search.value, '42');
+    assert.equal(app.getElement('product-dropdown').style.display, 'none');
+});
+
+test('an empty region gives a useful message without a reset loop', async () => {
+    const app = application(async () => response([]));
+    await app.run('loadInventory()');
+    assert.equal(app.getElement('empty-results').hidden, false);
+    assert.equal(app.getElement('reset-filters').hidden, true);
+    assert.equal(app.getElement('select-products-button').disabled, true);
+    assert.equal(app.getElement('error').hidden, true);
+});
+
+test('marker rendering failure leaves store results available', async () => {
+    const app = application(async () => response([inventoryItem('VA', 'one')]));
+    app.context.google.maps.Marker = class { constructor() { throw new Error('Map unavailable'); } };
+    await app.run('loadInventory()');
+    assert.equal(app.getElement('error').hidden, true);
+    assert.equal(app.getElement('store-list').children.length, 1);
+    assert.equal(app.getElement('store-list').hidden, false);
+    assert.equal(app.getElement('map-notice').hidden, false);
 });

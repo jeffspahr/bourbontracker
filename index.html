@@ -150,7 +150,9 @@
             top: calc(100% + 4px);
             left: 0;
             right: 0;
+            max-height: min(440px, 50vh);
             max-height: min(440px, 50dvh);
+            scroll-padding: 68px 0 12px;
             overflow-y: auto;
             background: white;
             border: 1px solid #82939e;
@@ -368,21 +370,18 @@
         .info-detail {
             display: flex;
             justify-content: space-between;
-            padding: 6px 0;
+            gap: 16px;
+            padding: 12px 0;
+            line-height: 1.4;
             border-bottom: 1px solid #ecf0f1;
             font-size: 14px;
         }
 
-        .info-detail:last-child {
-            border-bottom: none;
-        }
-
-        .info-label {
-            color: #526570;
-            font-weight: 500;
-        }
+        .info-detail:last-child { border-bottom: none; }
 
         .info-value {
+            text-align: right;
+            flex-shrink: 0;
             color: #2c3e50;
             font-weight: 600;
         }
@@ -400,10 +399,12 @@
         }
 
         .store-link {
-            display: inline-block;
-            margin-top: 10px;
+            display: inline-flex;
+            align-items: center;
+            min-height: 44px;
+            margin-bottom: 10px;
             padding: 8px 12px;
-            background: #3498db;
+            background: #236b9b;
             color: white;
             text-decoration: none;
             border-radius: 4px;
@@ -457,9 +458,45 @@
         .product-option input { accent-color: #236b9b; }
         .product-option-label { overflow-wrap: anywhere; min-width: 0; }
         .info-window { overflow-wrap: anywhere; }
-        .info-detail { gap: 16px; }
-        .info-value { text-align: right; }
-        .store-link { background: #236b9b; min-height: 44px; }
+        .notice {
+            display: flex;
+            flex-shrink: 0;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 10px var(--page-padding);
+            background: #fff4dc;
+            color: #694411;
+            font-size: 14px;
+            line-height: 1.45;
+        }
+        .notice button { flex-shrink: 0; }
+        #store-list {
+            max-width: 920px;
+            margin: 0 auto;
+            padding: 12px var(--page-padding);
+        }
+        #store-list details {
+            background: white;
+            padding: 0 16px;
+            border-bottom: 1px solid #d3dde3;
+            overflow-wrap: anywhere;
+        }
+        #store-list summary {
+            padding: 16px 0;
+            font-weight: 600;
+            line-height: 1.4;
+            cursor: pointer;
+        }
+        #store-list summary small { padding-left: 18px; }
+        #store-list details[open] { padding-bottom: 16px; }
+        .product-option-label small, .info-detail small, #store-list small {
+            display: block;
+            margin-top: 3px;
+            color: #526570;
+            font-size: 13px;
+            font-weight: 400;
+        }
         .skip-link {
             position: fixed;
             top: 8px;
@@ -467,12 +504,13 @@
             padding: 12px;
             background: white;
             color: #174d71;
-            transform: translateY(-150%);
+            clip-path: inset(50%);
+            pointer-events: none;
             z-index: 2000;
         }
-        .skip-link:focus { transform: translateY(0); }
+        .skip-link:focus { clip-path: none; pointer-events: auto; }
 
-        @media (max-width: 1100px) {
+        @media (max-width: 1220px) {
             #filters { gap: 12px; }
             .filter-buttons { padding-top: 0; width: 100%; }
         }
@@ -494,19 +532,23 @@
             .filter-group { flex: 1 1 270px; }
             #listing-filter { flex: 1 1 170px; }
             #product-filter { flex: 1 1 100%; }
-            .filter-btn { flex: 1; }
+            .filter-buttons .filter-btn { flex: 1; padding-inline: 6px; }
             #product-dropdown { max-height: min(360px, 45dvh); }
             #selected-products { max-height: 104px; }
             #map-container { min-height: 360px; flex-basis: 360px; }
         }
 
         @media (max-width: 768px), (max-height: 500px), (pointer: coarse) {
-            #product-search { scroll-margin-top: 12px; }
+            #product-search { scroll-margin-top: 36px; }
             #product-dropdown {
                 position: relative;
                 top: auto;
                 margin-top: 6px;
             }
+        }
+
+        @media (max-height: 500px) {
+            #product-search { scroll-margin-top: 10px; }
         }
 
         @supports (padding: env(safe-area-inset-left)) {
@@ -523,14 +565,14 @@
     </style>
 </head>
 <body>
-    <a class="skip-link" href="#map-container">Skip to inventory map</a>
-    <div id="header">
+    <a class="skip-link" href="#map-container">Skip to inventory results</a>
+    <header id="header">
         <img src="logo-icon.svg" alt="" width="50" height="50" id="header-logo">
         <div id="header-text">
             <h1>Cask Watch</h1>
             <p>Find rare spirits in Virginia &amp; Wake County, NC</p>
         </div>
-    </div>
+    </header>
 
     <div id="stats" role="status" aria-label="Current inventory results">
         <div class="stat">
@@ -546,7 +588,7 @@
             <span class="stat-value" id="stores-count">-</span>
         </div>
         <div class="stat">
-            <span class="stat-label">Inventory updated:</span>
+            <span class="stat-label">Latest update:</span>
             <span class="stat-value" id="last-updated">-</span>
         </div>
     </div>
@@ -576,27 +618,39 @@
         <div class="filter-group" id="product-filter">
             <label for="product-search">Products:</label>
             <div id="product-filter-container">
-                <input type="search" name="products" id="product-search" placeholder="Search products…" autocomplete="off" aria-controls="product-dropdown" aria-expanded="false">
+                <input type="search" name="products" id="product-search" placeholder="Search products…" autocomplete="off" aria-controls="product-dropdown" aria-describedby="product-hint">
+                <span id="product-hint" hidden>Search by product name or ID. Use Down Arrow to browse matches, Space to select and Escape to close.</span>
                 <div id="product-dropdown" role="group" aria-label="Choose products"></div>
             </div>
             <div id="selected-products" role="group" aria-label="Selected products"></div>
         </div>
         <div class="filter-buttons">
-            <button class="filter-btn filter-btn-select" onclick="selectAllProducts()">Select matches</button>
-            <button class="filter-btn filter-btn-clear" onclick="clearProductFilter()">Clear products</button>
+            <button id="select-products-button" class="filter-btn filter-btn-select" onclick="selectAllProducts()">Select all</button>
+            <button id="clear-products-button" class="filter-btn filter-btn-clear" onclick="clearProductFilter()" aria-label="Clear products">Clear</button>
+            <button id="view-toggle" class="filter-btn filter-btn-clear" onclick="toggleView()" hidden>Store list</button>
         </div>
     </section>
 
-    <main id="map-container" aria-label="Inventory map" tabindex="-1">
+    <div id="partial-results" class="notice" role="status" hidden>
+        <span id="partial-message"></span>
+        <button class="filter-btn filter-btn-clear" onclick="loadInventory()">Retry</button>
+    </div>
+    <div id="map-notice" class="notice" role="status" hidden>
+        <span>Map unavailable. You can still browse stores below.</span>
+        <button class="filter-btn filter-btn-clear" onclick="window.location.reload()">Reload map</button>
+    </div>
+    <div id="location-notice" class="notice" role="status" hidden></div>
+    <main id="map-container" aria-label="Inventory results" tabindex="-1">
+        <div id="store-list" hidden></div>
         <div id="map"></div>
         <div id="loading" class="map-message" role="status">Loading inventory…</div>
         <div id="error" class="map-message" role="alert" hidden>
             <p id="error-message"></p>
-            <button class="filter-btn filter-btn-select" onclick="retryInventory()">Try again</button>
+            <button class="filter-btn filter-btn-select" onclick="loadInventory()">Try again</button>
         </div>
         <div id="empty-results" class="map-message" role="status" hidden>
-            <p>No inventory matches these filters. Try another listing type or clear your product selection.</p>
-            <button class="filter-btn filter-btn-clear" onclick="resetFilters()">Reset filters</button>
+            <p id="empty-message"></p>
+            <button id="reset-filters" class="filter-btn filter-btn-clear" onclick="resetFilters()">Reset filters</button>
         </div>
     </main>
 
@@ -605,13 +659,16 @@
         let markers = [];
         let infoWindow;
         let allInventory = [];
-        let allProducts = {}; // Map of productId -> product info
+        let allProducts = Object.create(null);
         let selectedProducts = new Set();
         let selectedRegion = 'all';
         let selectedListing = 'all';
         let regionInitialized = false;
-        let inventoryRequest = 0;
+        let inventoryRequest;
+        let listingInventory = [];
         let mapUnavailable = false;
+        let stores = [];
+        let listView = false;
         const REGION_STORAGE_KEY = 'bt-region';
 
         // Region centers for distance calculation
@@ -717,6 +774,15 @@
         }
 
         function initMap() {
+            try {
+                initializeMap();
+            } catch (error) {
+                console.error('Error initializing map:', error);
+                mapFailed();
+            }
+        }
+
+        function initializeMap() {
             // Center on Virginia
             map = new google.maps.Map(document.getElementById('map'), {
                 zoom: 7,
@@ -732,118 +798,99 @@
 
             infoWindow = new google.maps.InfoWindow();
 
-            // Load inventory data
-            loadInventory();
+            mapUnavailable = false;
+            // A delayed Maps callback must not dismiss a store someone is already reading.
+            const list = document.getElementById('store-list');
+            if (list.contains(document.activeElement) || list.querySelector('details[open]')) listView = true;
+            renderStores();
+        }
+
+        async function fetchRegion(region, signal) {
+            const response = await fetch(`inventory-${region.toLowerCase()}.json`, { signal });
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const items = await response.json();
+            if (!Array.isArray(items) || items.some(item =>
+                item?.['bt.state'] !== region ||
+                (item['bt.productName'] != null && typeof item['bt.productName'] !== 'string') ||
+                !['bt.productId', 'bt.storeId'].every(field =>
+                    typeof item[field] === 'string' && item[field].trim()) ||
+                !Number.isSafeInteger(item['bt.quantity']) || item['bt.quantity'] <= 0
+            )) throw new Error(`Invalid ${region} inventory`);
+            for (const item of items) {
+                if (!item['bt.productName']?.trim()) item['bt.productName'] = `Product ${item['bt.productId']}`;
+            }
+            return items;
+        }
+
+        function setControlsEnabled(enabled) {
+            document.getElementById('product-search').disabled = !enabled;
+            document.getElementById('listing-select').disabled = !enabled;
+            document.getElementById('selected-products').hidden = !enabled;
+            document.querySelectorAll('.filter-buttons button').forEach(button => button.disabled = !enabled);
         }
 
         async function loadInventory() {
-            const request = ++inventoryRequest;
-            let loaded = false;
-            document.getElementById('listing-select').disabled = true;
-            document.getElementById('selected-products').hidden = true;
+            inventoryRequest?.abort();
+            const request = new AbortController();
+            inventoryRequest = request;
+            const timeout = setTimeout(() => request.abort(), 30000);
+            setControlsEnabled(false);
             document.getElementById('loading').style.display = 'block';
-            document.getElementById('error').hidden = !mapUnavailable;
-            if (mapUnavailable) {
-                showError('The map is temporarily unavailable. Please try again later.');
-            }
+            document.getElementById('error').hidden = true;
             document.getElementById('empty-results').hidden = true;
-            document.getElementById('product-search').disabled = true;
-            document.querySelectorAll('.filter-buttons button').forEach(button => button.disabled = true);
+            document.getElementById('partial-results').hidden = true;
+            document.getElementById('product-search').placeholder = 'Loading products…';
             closeDropdown();
-            if (infoWindow) infoWindow.close();
-            // Do not show the previous region's stock while fetching its replacement.
-            markers.forEach(marker => marker.setMap(null));
-            markers = [];
             allInventory = [];
+            allProducts = Object.create(null);
+            listingInventory = [];
+            displayInventory([]);
             updateStats([]);
+            updateFreshness();
+
             try {
-                // Set default region based on user's location first
                 await setDefaultRegionByLocation();
                 if (request !== inventoryRequest) return;
+                const regions = selectedRegion === 'all' ? ['VA', 'NC'] : [selectedRegion];
+                const results = await Promise.allSettled(regions.map(region => fetchRegion(region, request.signal)));
+                if (request !== inventoryRequest) return;
 
-                // Load inventory based on selected region
-                let inventory = [];
-
-                if (selectedRegion === 'all') {
-                    // Load both VA and NC inventories
-                    const [vaResponse, ncResponse] = await Promise.all([
-                        fetch('inventory-va.json'),
-                        fetch('inventory-nc.json')
-                    ]);
-
-                    if (!vaResponse.ok && !ncResponse.ok) {
-                        throw new Error('Failed to load inventory files');
-                    }
-
-                    const vaInventory = vaResponse.ok ? await vaResponse.json() : [];
-                    const ncInventory = ncResponse.ok ? await ncResponse.json() : [];
-
-                    inventory = [...vaInventory, ...ncInventory];
-                } else if (selectedRegion === 'VA') {
-                    const response = await fetch('inventory-va.json');
-                    if (!response.ok) {
-                        throw new Error(`HTTP error! status: ${response.status}`);
-                    }
-                    inventory = await response.json();
-                } else if (selectedRegion === 'NC') {
-                    const response = await fetch('inventory-nc.json');
-                    if (!response.ok) {
-                        throw new Error(`HTTP error! status: ${response.status}`);
-                    }
-                    inventory = await response.json();
+                const available = results.filter(result => result.status === 'fulfilled');
+                if (!available.length) throw results[0].reason;
+                const missing = results.findIndex(result => result.status === 'rejected');
+                if (missing !== -1) {
+                    const region = regions[missing] === 'VA' ? 'Virginia' : 'Wake County';
+                    document.getElementById('partial-message').textContent =
+                        `${region} inventory is unavailable. Totals exclude this region.`;
+                    document.getElementById('partial-results').hidden = false;
                 }
 
-                if (request !== inventoryRequest) return;
-                allInventory = inventory;
-                populateProductSelector(inventory);
-                // Keep only selections that exist in the newly loaded region.
-                selectedProducts = new Set([...selectedProducts].filter(id => allProducts[id]));
-                updateSelectedProductsDisplay();
+                allInventory = available.flatMap(result => result.value);
+                populateProductSelector();
+                updateFreshness();
                 applyFilters();
-                loaded = true;
+                setControlsEnabled(true);
+                updateSelectButton(matchingProducts().length);
             } catch (error) {
                 if (request !== inventoryRequest) return;
                 console.error('Error loading inventory:', error);
+                document.getElementById('product-search').placeholder = 'Inventory unavailable';
                 showError('Inventory could not be loaded. Try again or choose another region.');
             } finally {
+                clearTimeout(timeout);
                 if (request === inventoryRequest) {
                     document.getElementById('loading').style.display = 'none';
-                    document.getElementById('product-search').disabled = !loaded;
-                    document.getElementById('listing-select').disabled = !loaded;
-                    document.getElementById('selected-products').hidden = !loaded;
-                    document.querySelectorAll('.filter-buttons button').forEach(button => button.disabled = !loaded);
                 }
             }
         }
 
-        function retryInventory() {
-            if (map && !mapUnavailable) loadInventory();
-            else window.location.reload();
-        }
-
         function resetFilters() {
-            selectedListing = 'all';
             document.getElementById('listing-select').value = 'all';
-            updateProductList();
-            clearProductFilter();
+            selectedProducts.clear();
+            filterByListing();
         }
 
-        function populateProductSelector(inventory) {
-            // Calculate products from ALL inventory (unfiltered)
-            const products = {};
-            inventory.forEach(item => {
-                const productId = item['bt.productId'];
-                const productName = item['bt.productName'];
-                if (!products[productId]) {
-                    products[productId] = { name: productName, count: 0, quantity: 0 };
-                }
-                products[productId].count++;
-                products[productId].quantity += item['bt.quantity'];
-            });
-
-            // Store globally
-            allProducts = products;
-
+        function populateProductSelector() {
             // Set up search input (only once)
             const searchInput = document.getElementById('product-search');
             if (!searchInput.hasAttribute('data-initialized')) {
@@ -857,6 +904,20 @@
                             || document.querySelector('#product-dropdown button');
                         firstOption?.focus();
                     }
+                });
+                document.getElementById('product-dropdown').addEventListener('keydown', event => {
+                    if (event.target.type !== 'checkbox') return;
+                    const row = event.target.closest('.product-option');
+                    let target;
+                    switch (event.key) {
+                        case 'ArrowUp': target = row.previousElementSibling.querySelector('input') || searchInput; break;
+                        case 'ArrowDown': target = row.nextElementSibling?.querySelector('input'); break;
+                        case 'Home': target = event.currentTarget.querySelector('input'); break;
+                        case 'End': target = event.currentTarget.lastElementChild.querySelector('input'); break;
+                        default: return;
+                    }
+                    event.preventDefault();
+                    target?.focus();
                 });
                 // Let pointer clicks finish before collapsing the list and moving the controls below it.
                 const container = document.getElementById('product-filter-container');
@@ -876,8 +937,10 @@
                     }
                 });
 
-                document.addEventListener('keydown', (e) => {
-                    if (e.key === 'Escape') {
+                container.addEventListener('keydown', (e) => {
+                    if (e.key === 'Escape' && document.getElementById('product-dropdown').style.display === 'block') {
+                        // The native search clear action would fire input and reopen the picker.
+                        e.preventDefault();
                         closeDropdown(true);
                     }
                 });
@@ -887,46 +950,52 @@
             updateProductList();
         }
 
+        function productKey(item) {
+            return `${item['bt.state']}:${item['bt.productId']}`;
+        }
+
+        function searchTerm(text) {
+            return text.toLowerCase().replace(/['’.\s]/g, '');
+        }
+
+        function matchingProducts() {
+            const term = searchTerm(document.getElementById('product-search').value);
+            return Object.entries(allProducts).filter(([, info]) =>
+                info.search.includes(term) || info.id.toLowerCase().includes(term));
+        }
+
+        function updateSelectButton(count) {
+            const button = document.getElementById('select-products-button');
+            const query = document.getElementById('product-search').value.trim();
+            button.textContent = query ? `Select ${count.toLocaleString()}` : 'Select all';
+            button.disabled = count === 0;
+        }
+
+        function selectionStatus(count) {
+            return `${count.toLocaleString()} ${count === 1 ? 'match' : 'matches'} · ${selectedProducts.size.toLocaleString()} selected`;
+        }
+
         function updateProductList() {
-            // Get filtered inventory based on region and listing type (but NOT product filter)
-            let filtered = allInventory;
+            listingInventory = selectedListing === 'all' ? allInventory :
+                allInventory.filter(item => item['bt.listingType'] === selectedListing);
 
-            if (selectedRegion !== 'all') {
-                filtered = filtered.filter(item =>
-                    item['bt.state'] === selectedRegion
-                );
+            allProducts = Object.create(null);
+            for (const item of listingInventory) {
+                const key = productKey(item);
+                const name = item['bt.productName'];
+                const id = item['bt.productId'];
+                const info = allProducts[key] ??= {
+                    name, id, state: item['bt.state'], search: searchTerm(name), count: 0, quantity: 0
+                };
+                info.count++;
+                info.quantity += item['bt.quantity'];
             }
-
-            if (selectedListing !== 'all' && selectedRegion === 'NC') {
-                filtered = filtered.filter(item =>
-                    item['bt.listingType'] === selectedListing
-                );
-            }
-
-            // Calculate products from filtered inventory
-            const filteredProducts = {};
-            filtered.forEach(item => {
-                const productId = item['bt.productId'];
-                const productName = item['bt.productName'];
-                if (!filteredProducts[productId]) {
-                    filteredProducts[productId] = { name: productName, count: 0, quantity: 0 };
-                }
-                filteredProducts[productId].count++;
-                filteredProducts[productId].quantity += item['bt.quantity'];
-            });
-
-            // Store filtered products globally for search
-            window.filteredProducts = filteredProducts;
-
-            // Update placeholder
-            const searchInput = document.getElementById('product-search');
-            const productCount = Object.keys(filteredProducts).length;
-            searchInput.placeholder = `Search ${productCount} product${productCount !== 1 ? 's' : ''}…`;
-
-            // Refresh the dropdown if it's open
-            if (document.getElementById('product-dropdown').style.display === 'block') {
-                handleProductSearch({ target: searchInput });
-            }
+            // A selection hidden by a region or listing change must not block the new results.
+            selectedProducts = new Set([...selectedProducts].filter(key => allProducts[key]));
+            updateSelectedProductsDisplay();
+            const count = Object.keys(allProducts).length;
+            const search = document.getElementById('product-search');
+            search.placeholder = count ? `Search ${count.toLocaleString()} product${count === 1 ? '' : 's'}…` : 'No products available';
         }
 
         function closeDropdown(restoreFocus = false) {
@@ -934,27 +1003,20 @@
             const search = document.getElementById('product-search');
             if (restoreFocus && dropdown.contains(document.activeElement)) search.focus();
             dropdown.style.display = 'none';
-            search.setAttribute('aria-expanded', 'false');
+            dropdown.replaceChildren();
         }
 
         function handleProductSearch(e) {
-            const searchText = e.target.value.toLowerCase();
             const dropdown = document.getElementById('product-dropdown');
-
-            // Use filteredProducts (based on region/listing filters) instead of allProducts
-            const productsToSearch = window.filteredProducts || allProducts;
-
-            // Filter products based on search text
-            const filtered = Object.entries(productsToSearch).filter(([productId, info]) => {
-                const searchableText = `${info.name} ${productId}`.toLowerCase();
-                return searchableText.includes(searchText);
-            });
+            const filtered = matchingProducts();
+            updateSelectButton(filtered.length);
 
             // Sort by quantity (most popular first)
             filtered.sort((a, b) => b[1].quantity - a[1].quantity);
 
             // Keep the panel open for empty searches so there is useful feedback.
             dropdown.innerHTML = '';
+            dropdown.scrollTop = 0;
 
             // Add header with done button
             const header = document.createElement('div');
@@ -962,7 +1024,8 @@
 
             const headerText = document.createElement('span');
             headerText.className = 'dropdown-header-text';
-            headerText.textContent = `Select products (${selectedProducts.size} selected)`;
+            headerText.setAttribute('role', 'status');
+            headerText.textContent = selectionStatus(filtered.length);
 
             const doneBtn = document.createElement('button');
             doneBtn.className = 'dropdown-done-btn';
@@ -980,7 +1043,6 @@
             filtered.forEach(([productId, info]) => {
                 const option = document.createElement('label');
                 option.className = 'product-option';
-                option.dataset.productId = productId;
 
                 const checkbox = document.createElement('input');
                 checkbox.type = 'checkbox';
@@ -991,7 +1053,10 @@
 
                 const label = document.createElement('span');
                 label.className = 'product-option-label';
-                label.textContent = `${info.name} (${info.quantity} bottle${info.quantity !== 1 ? 's' : ''} at ${info.count} location${info.count !== 1 ? 's' : ''})`;
+                label.textContent = info.name;
+                const details = document.createElement('small');
+                details.textContent = `${info.state} ${info.id} · ${info.quantity.toLocaleString()} bottle${info.quantity === 1 ? '' : 's'} at ${info.count} store${info.count === 1 ? '' : 's'}`;
+                label.appendChild(details);
 
                 option.appendChild(checkbox);
                 option.appendChild(label);
@@ -1007,7 +1072,6 @@
             }
             const opening = dropdown.style.display !== 'block';
             dropdown.style.display = 'block';
-            e.target.setAttribute('aria-expanded', 'true');
             if (opening && window.matchMedia('(max-width: 768px), (max-height: 500px), (pointer: coarse)').matches) {
                 // Leave room for results above the on-screen keyboard.
                 e.target.scrollIntoView({ block: 'start' });
@@ -1022,32 +1086,32 @@
             }
             updateSelectedProductsDisplay();
 
-            // Update the count in the dropdown header if it exists
             const dropdown = document.getElementById('product-dropdown');
             const headerText = dropdown.querySelector('.dropdown-header-text');
-            if (headerText) {
-                headerText.textContent = `Select products (${selectedProducts.size} selected)`;
-            }
-
-            // Update checkbox state in the dropdown
-            const option = Array.from(dropdown.querySelectorAll('.product-option'))
-                .find(option => option.dataset.productId === productId);
-            if (option) {
-                const checkbox = option.querySelector('input[type="checkbox"]');
-                if (checkbox) {
-                    checkbox.checked = selectedProducts.has(productId);
-                }
-            }
-
+            if (headerText) headerText.textContent = selectionStatus(dropdown.childElementCount - 1);
             applyFilters();
         }
 
-        function updateSelectedProductsDisplay() {
+        function updateSelectedProductsDisplay(expanded = false) {
             const container = document.getElementById('selected-products');
             container.innerHTML = '';
 
             if (selectedProducts.size === 0) {
                 return;
+            }
+
+            // Keep bulk selections from adding thousands of tab stops to the filters.
+            if (selectedProducts.size > 8) {
+                const review = document.createElement('button');
+                review.className = 'filter-btn filter-btn-clear';
+                review.textContent = `${selectedProducts.size.toLocaleString()} selected · ${expanded ? 'Collapse' : 'Show all'}`;
+                review.setAttribute('aria-expanded', String(expanded));
+                review.onclick = () => {
+                    updateSelectedProductsDisplay(!expanded);
+                    container.querySelector('button').focus();
+                };
+                container.appendChild(review);
+                if (!expanded) return;
             }
 
             selectedProducts.forEach(productId => {
@@ -1064,10 +1128,16 @@
                 remove.setAttribute('aria-label', `Remove ${info.name}`);
                 remove.className = 'product-chip-remove';
                 remove.textContent = '×';
-                remove.onclick = () => {
-                    toggleProduct(productId);
-                    const nextRemove = container.querySelector('button');
-                    (nextRemove || document.getElementById('product-search')).focus();
+                remove.onclick = event => {
+                    const neighbor = chip.nextElementSibling || chip.previousElementSibling;
+                    selectedProducts.delete(productId);
+                    chip.remove();
+                    if (expanded || !selectedProducts.size) updateSelectedProductsDisplay();
+                    applyFilters();
+                    if (event.detail === 0) {
+                        const next = expanded ? container.querySelector('button') : neighbor?.querySelector('button');
+                        (next || document.getElementById('product-search')).focus();
+                    }
                 };
 
                 chip.appendChild(name);
@@ -1112,177 +1182,223 @@
         function filterByListing() {
             const select = document.getElementById('listing-select');
             selectedListing = select.value;
-            updateProductList(); // Update available products based on listing type
+            document.getElementById('product-search').value = '';
+            closeDropdown();
+            updateProductList();
+            updateSelectButton(Object.keys(allProducts).length);
             applyFilters();
         }
 
         function applyFilters() {
-            let filtered = allInventory;
-
-            // Filter by region
-            if (selectedRegion !== 'all') {
-                filtered = filtered.filter(item =>
-                    item['bt.state'] === selectedRegion
-                );
-            }
-
-            // Filter by listing type
-            if (selectedListing !== 'all') {
-                filtered = filtered.filter(item =>
-                    item['bt.listingType'] === selectedListing
-                );
-            }
-
-            // Filter by product
-            if (selectedProducts.size > 0) {
-                filtered = filtered.filter(item =>
-                    selectedProducts.has(item['bt.productId'])
-                );
-            }
-
+            const filtered = selectedProducts.size
+                ? listingInventory.filter(item => selectedProducts.has(productKey(item)))
+                : listingInventory;
             displayInventory(filtered);
             updateStats(filtered);
-            document.getElementById('empty-results').hidden = filtered.length > 0
-                || !document.getElementById('error').hidden;
+            document.getElementById('empty-results').hidden = filtered.length > 0;
+            if (!filtered.length) {
+                const canReset = selectedListing !== 'all' || selectedProducts.size > 0;
+                document.getElementById('empty-message').textContent = canReset
+                    ? 'No inventory matches these filters. Try another listing type or reset the filters.'
+                    : 'No in-stock products reported. Choose another region or check back later.';
+                document.getElementById('reset-filters').hidden = !canReset;
+            }
         }
 
         function selectAllProducts() {
-            const searchText = document.getElementById('product-search').value.toLowerCase();
-
-            // Use filteredProducts (based on region/listing filters)
-            const productsToSearch = window.filteredProducts || allProducts;
-
-            // Get filtered products based on current search
-            const filtered = Object.entries(productsToSearch).filter(([productId, info]) => {
-                const searchableText = `${info.name} ${productId}`.toLowerCase();
-                return searchableText.includes(searchText);
-            });
-
-            // Add all filtered products to selection
-            filtered.forEach(([productId]) => {
-                selectedProducts.add(productId);
-            });
-
+            for (const [key] of matchingProducts()) selectedProducts.add(key);
             updateSelectedProductsDisplay();
-            handleProductSearch({ target: document.getElementById('product-search') });
+            closeDropdown();
             applyFilters();
         }
 
         function clearProductFilter() {
             selectedProducts.clear();
             document.getElementById('product-search').value = '';
+            updateSelectButton(Object.keys(allProducts).length);
             closeDropdown();
             updateSelectedProductsDisplay();
             applyFilters();
         }
 
         function displayInventory(inventory) {
-            if (!map) return;
+            const groups = new Map();
+            for (const item of inventory) {
+                const id = item['bt.storeId'];
+                const state = item['bt.state'];
+                const key = `${state}:${id}`;
+                if (!groups.has(key)) {
+                    const name = state === 'VA' ? `Virginia ABC #${id}` : id;
+                    groups.set(key, { name, items: [], quantity: 0 });
+                }
+                const store = groups.get(key);
+                store.items.push(item);
+                store.quantity += item['bt.quantity'];
+                const { lat, lon } = item['geo.location'] || {};
+                // Unknown store addresses are reported as (0, 0). Keep them in the list.
+                if (!store.position && Number.isFinite(lat) && Number.isFinite(lon) &&
+                    Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && (lat !== 0 || lon !== 0)) {
+                    store.position = { lat, lng: lon };
+                }
+            }
+            stores = Array.from(groups.values());
+            document.getElementById('store-list').replaceChildren();
+            renderStores();
+        }
+
+        function toggleView() {
+            listView = !listView;
+            renderStores();
+        }
+
+        function renderStores() {
             if (infoWindow) infoWindow.close();
-            // Clear existing markers
             markers.forEach(marker => marker.setMap(null));
             markers = [];
+            const list = document.getElementById('store-list');
+            const located = stores.filter(store => store.position);
+            const canMap = map && !mapUnavailable && located.length > 0;
+            const useList = listView || !canMap;
+            const toggle = document.getElementById('view-toggle');
+            toggle.hidden = !canMap;
+            toggle.textContent = useList ? 'Show map' : 'Store list';
+            document.getElementById('map').hidden = useList;
+            list.hidden = !useList || !stores.length;
+            document.getElementById('map-notice').hidden = !mapUnavailable || !stores.length;
+            const notice = document.getElementById('location-notice');
+            const missing = stores.length - located.length;
+            notice.hidden = !missing || mapUnavailable || (useList && canMap);
+            notice.textContent = missing === 1
+                ? 'One store has no map location. Its inventory is in the store list.'
+                : `${missing} stores have no map location. Their inventory is in the store list.`;
 
-            // Group inventory by store location
-            const storeGroups = {};
-
-            inventory.forEach(item => {
-                const lat = item['geo.location'].lat;
-                const lon = item['geo.location'].lon;
-                const key = `${lat},${lon}`;
-
-                if (!storeGroups[key]) {
-                    storeGroups[key] = {
-                        lat: lat,
-                        lon: lon,
-                        storeId: item['bt.storeId'],
-                        state: item['bt.state'],
-                        county: item['bt.county'],
-                        items: []
-                    };
+            if (useList) {
+                if (list.children.length) return;
+                const byName = new Intl.Collator(undefined, { numeric: true });
+                stores.sort((a, b) => byName.compare(a.name, b.name));
+                for (const store of stores) {
+                    const details = document.createElement('details');
+                    const summary = document.createElement('summary');
+                    summary.textContent = store.name;
+                    const counts = document.createElement('small');
+                    counts.textContent = `${store.items.length.toLocaleString()} product${store.items.length === 1 ? '' : 's'} · ${store.quantity.toLocaleString()} bottle${store.quantity === 1 ? '' : 's'}`;
+                    summary.appendChild(counts);
+                    details.appendChild(summary);
+                    // A single store can carry thousands of products. Build rows on demand.
+                    details.addEventListener('toggle', () => {
+                        if (details.open && details.childElementCount === 1) details.appendChild(storeDetails(store));
+                    });
+                    list.appendChild(details);
                 }
-                storeGroups[key].items.push(item);
-            });
+                return;
+            }
 
-            // Create markers
-            Object.values(storeGroups).forEach(store => {
-                const totalQuantity = store.items.reduce((sum, item) => sum + item['bt.quantity'], 0);
+            try {
+                drawMarkers(located);
+            } catch (error) {
+                console.error('Error displaying map:', error);
+                mapFailed();
+            }
+        }
 
-                // Marker color based on total quantity
-                let markerColor = 'red';
-                if (totalQuantity > 10) markerColor = 'green';
-                else if (totalQuantity > 5) markerColor = 'orange';
-
+        function drawMarkers(located) {
+            for (const store of located) {
+                const color = store.quantity > 10 ? 'green' : store.quantity > 5 ? 'orange' : 'red';
                 const marker = new google.maps.Marker({
-                    position: { lat: store.lat, lng: store.lon },
-                    map: map,
-                    title: `Store ${store.storeId} - ${store.items.length} product(s)`,
-                    icon: `https://maps.google.com/mapfiles/ms/icons/${markerColor}-dot.png`
+                    position: store.position,
+                    map,
+                    title: `${store.name} · ${store.quantity.toLocaleString()} bottle${store.quantity === 1 ? '' : 's'}`,
+                    icon: `https://maps.google.com/mapfiles/ms/icons/${color}-dot.png`
                 });
-
                 marker.addListener('click', () => {
-                    showInfoWindow(marker, store);
+                    const content = document.createElement('div');
+                    content.className = 'info-window';
+                    const title = document.createElement('h3');
+                    title.textContent = store.name;
+                    content.append(title, storeDetails(store));
+                    infoWindow.setContent(content);
+                    infoWindow.open(map, marker);
                 });
-
                 markers.push(marker);
-            });
-
-            // Fit map to markers
-            if (markers.length > 0) {
+            }
+            if (located.length === 1) {
+                map.setCenter(located[0].position);
+                map.setZoom(14);
+            } else {
                 const bounds = new google.maps.LatLngBounds();
-                markers.forEach(marker => bounds.extend(marker.getPosition()));
+                located.forEach(store => bounds.extend(store.position));
                 map.fitBounds(bounds);
             }
         }
 
-        function showInfoWindow(marker, store) {
-            let content = `<div class="info-window">`;
-            content += `<h3>Store #${store.storeId}</h3>`;
-
-            // Show state/county for NC stores
-            if (store.state === 'NC' && store.county) {
-                content += `<p style="color: #526570; font-size: 14px; margin: 5px 0 15px 0;">${store.county} County, ${store.state}</p>`;
+        function storeDetails(store) {
+            const content = document.createElement('div');
+            const first = store.items[0];
+            const url = first['bt.storeurl'];
+            if (typeof url === 'string' && /^https:\/\/(?:www\.)?(?:abc\.virginia\.gov|wakeabc\.com)\//i.test(url)) {
+                const link = document.createElement('a');
+                link.href = url;
+                link.target = '_blank';
+                link.rel = 'noopener noreferrer';
+                link.className = 'store-link';
+                link.textContent = first['bt.state'] === 'NC' ? 'Search Wake ABC ↗' : 'View Virginia ABC store ↗';
+                content.appendChild(link);
             }
 
-            store.items.forEach(item => {
-                const quantityClass = item['bt.quantity'] > 5 ? 'quantity-high' :
-                                     item['bt.quantity'] > 2 ? 'quantity-medium' : 'quantity-low';
-
-                content += `
-                    <div style="margin: 15px 0; padding: 10px 0; border-top: 2px solid #ecf0f1;">
-                        <div style="font-weight: 600; color: #2c3e50; margin-bottom: 8px;">${item['bt.productName']}</div>
-                        <div class="info-detail">
-                            <span class="info-label">Quantity:</span>
-                            <span class="info-value ${quantityClass}">${item['bt.quantity']}</span>
-                        </div>
-                        <div class="info-detail">
-                            <span class="info-label">Product ID:</span>
-                            <span class="info-value">${item['bt.productId']}</span>
-                        </div>
-                        <a href="${item['bt.storeurl']}" target="_blank" rel="noopener noreferrer" class="store-link">View on ABC Website</a>
-                    </div>
-                `;
-            });
-
-            content += `</div>`;
-
-            infoWindow.setContent(content);
-            infoWindow.open(map, marker);
+            store.items.sort((a, b) => a['bt.productName'].localeCompare(b['bt.productName']));
+            let shown = 0;
+            const more = document.createElement('button');
+            more.className = 'filter-btn filter-btn-clear';
+            more.textContent = 'Show more products';
+            function addProducts() {
+                const page = store.items.slice(shown, shown + 50);
+                for (const item of page) {
+                    const row = document.createElement('div');
+                    row.className = 'info-detail';
+                    const label = document.createElement('span');
+                    label.textContent = item['bt.productName'];
+                    const code = document.createElement('small');
+                    code.textContent = `Product ${item['bt.productId']}`;
+                    label.appendChild(code);
+                    const quantity = document.createElement('span');
+                    const count = item['bt.quantity'];
+                    const level = count > 5 ? 'high' : count > 2 ? 'medium' : 'low';
+                    quantity.className = `info-value quantity-${level}`;
+                    quantity.textContent = `${count.toLocaleString()} bottle${count === 1 ? '' : 's'}`;
+                    row.append(label, quantity);
+                    content.appendChild(row);
+                }
+                shown += page.length;
+                if (shown < store.items.length) content.appendChild(more);
+            }
+            more.onclick = () => {
+                more.remove();
+                const index = content.childElementCount;
+                addProducts();
+                const next = content.children[index];
+                next.tabIndex = -1;
+                next.focus({ preventScroll: true });
+            };
+            addProducts();
+            return content;
         }
 
         function updateStats(inventory) {
             const totalItems = inventory.reduce((sum, item) => sum + item['bt.quantity'], 0);
-            const uniqueProducts = new Set(inventory.map(item => item['bt.productId'])).size;
+            const uniqueProducts = new Set(inventory.map(productKey)).size;
             const uniqueStores = new Set(inventory.map(item => `${item['bt.state']}:${item['bt.storeId']}`)).size;
+            document.getElementById('total-items').textContent = totalItems.toLocaleString();
+            document.getElementById('unique-products').textContent = uniqueProducts.toLocaleString();
+            document.getElementById('stores-count').textContent = uniqueStores.toLocaleString();
+        }
+
+        function updateFreshness() {
             // Freshness describes the loaded data even when the current filters match nothing.
             const latestTimestamp = allInventory.reduce((latest, item) => {
                 const timestamp = new Date(item['@timestamp']).getTime();
                 return Number.isFinite(timestamp) ? Math.max(latest, timestamp) : latest;
             }, -Infinity);
             const lastUpdated = document.getElementById('last-updated');
-            document.getElementById('total-items').textContent = totalItems.toLocaleString();
-            document.getElementById('unique-products').textContent = uniqueProducts.toLocaleString();
-            document.getElementById('stores-count').textContent = uniqueStores.toLocaleString();
             lastUpdated.textContent = Number.isFinite(latestTimestamp)
                 ? new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short' }).format(latestTimestamp)
                 : 'Not available';
@@ -1301,32 +1417,27 @@
             }
         })();
 
-        // Load Google Maps API dynamically after config is loaded
+        function mapFailed() {
+            mapUnavailable = true;
+            renderStores();
+        }
+
         function loadGoogleMaps() {
-            if (typeof GOOGLE_MAPS_API_KEY === 'undefined' || GOOGLE_MAPS_API_KEY === 'YOUR_API_KEY_HERE') {
-                showError('The map is not configured yet. Please try again later.');
-                document.getElementById('loading').style.display = 'none';
+            if (typeof GOOGLE_MAPS_API_KEY === 'undefined' || !GOOGLE_MAPS_API_KEY || GOOGLE_MAPS_API_KEY === 'YOUR_API_KEY_HERE') {
+                mapFailed();
                 return;
             }
-
             const script = document.createElement('script');
             script.src = `https://maps.googleapis.com/maps/api/js?key=${GOOGLE_MAPS_API_KEY}&callback=initMap&loading=async`;
             script.async = true;
-            script.defer = true;
-            window.gm_authFailure = function() {
-                mapUnavailable = true;
-                showError('The map is temporarily unavailable. Please try again later.');
-                document.getElementById('loading').style.display = 'none';
-            };
-            script.onerror = function() {
-                showError('The map could not be loaded. Check your connection and try again.');
-                document.getElementById('loading').style.display = 'none';
-            };
+            window.gm_authFailure = mapFailed;
+            script.onerror = mapFailed;
             document.head.appendChild(script);
         }
     </script>
 
-    <!-- Load API key configuration -->
-    <script src="config.js" onload="loadGoogleMaps()" onerror="showError('The map could not be loaded. Please try again later.'); document.getElementById('loading').style.display = 'none';"></script>
+    <!-- Load API and inventory independently so a map failure cannot block filtering. -->
+    <script>loadInventory();</script>
+    <script src="config.js" onload="loadGoogleMaps()" onerror="mapFailed()"></script>
 </body>
 </html>

@@ -1,252 +1,59 @@
-# Google Maps Visualization Setup
+# Cask Watch map and store list
 
-## Overview
+## Try the UI with sample inventory
 
-The tracker has been modified to output inventory data to a JSON file that can be visualized on a Google Map instead of sending to Elasticsearch/Kibana.
-
-## Changes Made
-
-### 1. Modified tracker.go
-- Now collects all inventory data in memory during execution
-- Outputs to `inventory.json` file (formatted JSON array)
-- Still only includes items with quantity > 0
-- Prints summary: "Found X items in stock across all stores"
-
-### 2. Created map.html
-- Standalone HTML file with embedded Google Maps visualization
-- Features:
-  - Interactive map centered on Virginia
-  - **Product filter dropdown** - Select specific bourbons to display on the map
-  - Color-coded markers (green = high stock, orange = medium, red = low)
-  - Click markers to see product details
-  - Statistics dashboard showing total items, unique products, stores, and last update
-  - Responsive design
-  - Groups multiple products at the same store location
-  - Real-time filtering with "Select All" and "Clear Filter" buttons
-
-### 3. Updated Dockerfile
-- Now includes map.html in the container image
-
-## How to Use
-
-### Step 1: Get a Google Maps API Key
-
-1. Go to https://console.cloud.google.com/
-2. Create or select a project
-3. Enable the "Maps JavaScript API"
-4. Create an API key under "APIs & Services" → "Credentials"
-5. (Optional) Restrict the API key to your domain
-
-### Step 2: Configure API Key (Secure Method)
-
-Copy the example config file and add your API key:
+From the repository root, run the fixture server.
 
 ```bash
-cp config.example.js config.js
+python3 test/ui-server.py 8001
 ```
 
-Then edit `config.js` and replace `YOUR_API_KEY_HERE` with your actual API key:
+Open [the local UI](http://localhost:8001/) and choose North Carolina (Wake). The fixtures contain three Wake products and an empty Virginia inventory. The server substitutes sample data without changing any local inventory files. If you have a local `config.js`, the page uses it for Maps.
 
-```javascript
-const GOOGLE_MAPS_API_KEY = 'YOUR_ACTUAL_API_KEY';
-```
+## Show real inventory
 
-**Important:** `config.js` is in `.gitignore` and will NOT be committed to version control, keeping your API key secure.
-
-### Step 3: Run the Tracker
-
-**Local execution:**
-```bash
-go build tracker.go
-./tracker
-```
-
-This will create `inventory.json` in the current directory.
-
-**Docker execution:**
-```bash
-docker build -t bourbontracker .
-docker run --rm -v $(pwd):/root bourbontracker
-```
-
-The `-v` flag mounts the current directory so `inventory.json` is written to your host machine.
-
-### Step 4: View the Map
-
-The map needs to be served through a web server (browsers block loading local JSON files for security reasons).
-
-**Local Development (Recommended):**
-
-Start a simple web server in the project directory:
+Build the regional tracker and run it from the repository root. It reads `stores`, `products.json` and `nc-products.json`.
 
 ```bash
-# Python 3
-python3 -m http.server 8000
-
-# Or Python 2
-python -m SimpleHTTPServer 8000
-
-# Or if you have Node.js
-npx http-server -p 8000
+go build -o tracker ./cmd/tracker
+./tracker -va -wake
+python3 -m http.server 8000 --bind 127.0.0.1
 ```
 
-Then open your browser to: **http://localhost:8000/map.html**
+Open [Cask Watch](http://localhost:8000/). The page uses `index.html` and fetches `inventory-va.json` and `inventory-nc.json` over HTTP. The legacy root `tracker.go` writes a different file for older clients.
 
-**Alternative - Direct File Access:**
+- For Virginia only, run `./tracker` and choose Virginia.
+- For Wake County only, run `./tracker -va=false -wake` and choose North Carolina.
+- To run in a container, follow the [Docker instructions](README.md#run-using-docker). Serve the generated files alongside the UI.
 
-Some browsers allow opening local files if you disable security:
-- Chrome: `open -a "Google Chrome" --args --allow-file-access-from-files map.html`
-- Firefox: May work directly without flags
+The store list works without a Maps key. For an interactive map, enable the Maps JavaScript API in Google Cloud, copy `config.example.js` to `config.js` and replace the placeholder with a browser key restricted to the intended origins. Keep local configuration out of Git.
 
-**For Web Hosting:**
-- Upload `map.html`, `config.js`, and `inventory.json` to the same directory on your web server
-- Access via your domain (e.g., https://yourdomain.com/map.html)
+## Find a bottle
 
-## Automated Updates
+1. Choose a region. The browser remembers your selection. Wake County also offers a listing type filter.
+2. Search by name or product code. The picker shows the state, code, quantity and number of stores. Check one or more products, or use **Select all** to add all matches. With a search term the button shows the match count.
+3. Choose **Done** to close the picker. Remove individual selections with the × button. For a large selection, choose **Show all** to reveal the individual controls. **Clear** removes the product selection and search text.
+4. Open a map marker or choose **Store list** and expand a store. Choose **Show more products** for the next 50 rows. The Wake ABC link opens the county search page where you can enter the displayed code.
 
-### Option 1: Cron Job (Local)
+Typing narrows the picker. Checking products changes the results. A new region or listing keeps compatible selections. On a keyboard, Down Arrow enters the results, arrows move between them, Home and End jump to the first and last match, Space toggles a selection, and Escape closes the picker.
 
-Create a cron job to run the tracker periodically:
+The bottle, product and store counts reflect the current filters. The timestamp shows the newest observation in the loaded inventory. Individual products can be older because the tracker caches listed stock. Reload the page after publishing new files.
 
-```bash
-# Run every 15 minutes
-*/15 * * * * cd /path/to/bourbontracker && ./tracker
-```
-
-### Option 2: Kubernetes CronJob
-
-If you want to keep using Kubernetes but serve the map differently:
-
-1. Mount a persistent volume to the pod
-2. Write `inventory.json` to the volume
-3. Serve the volume via a simple web server (nginx, caddy, etc.)
-
-Example nginx configuration:
-```yaml
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: nginx-config
-data:
-  default.conf: |
-    server {
-      listen 80;
-      root /data;
-      location / {
-        autoindex on;
-      }
-    }
-```
-
-### Option 3: GitHub Pages (Simple Static Hosting)
-
-1. Create a GitHub repository
-2. Push `map.html` and `inventory.json`
-3. Enable GitHub Pages in repository settings
-4. Set up GitHub Actions to run the tracker and commit updates
-
-## Map Features
-
-### Product Filter
-Filter the map to show only specific bourbon products:
-- **Dropdown menu** displays all available products sorted by total quantity
-- Each product shows format: "Product Name (X bottles at Y locations)"
-- **Multi-select** - Hold Ctrl/Cmd to select multiple products
-- **Select All** button - View all products at once
-- **Clear Filter** button - Reset to show all inventory
-- Map and statistics update in real-time when filter changes
-- Only shows stores that have the selected product(s)
-
-Example use cases:
-- Find all stores with Pappy Van Winkle
-- Compare availability of Buffalo Trace vs Blanton's
-- Focus on high-demand allocated items only
-
-### Marker Colors
-- **Green**: Store has > 10 items in stock
-- **Orange**: Store has 6-10 items in stock
-- **Red**: Store has 1-5 items in stock
-
-### Info Windows
-Click any marker to see:
-- Store number
-- All products in stock at that location
-- Quantity for each product (color-coded)
-- Product ID
-- Direct link to ABC website for that product/store
-
-### Statistics Bar
-Shows real-time stats:
-- Total items in stock across all stores
-- Number of unique products available
-- Number of stores with inventory
-- Timestamp of last data update
-
-## Differences from Elasticsearch/Kibana
-
-### Advantages
-- Simpler setup (just HTML + JSON file)
-- No infrastructure needed (Elasticsearch, Filebeat, Kibana)
-- Can host anywhere (S3, GitHub Pages, any web server)
-- Faster load times for small datasets
-- Better for snapshot/current state visualization
-
-### Limitations
-- No historical data (only shows latest run)
-- No search/filter capabilities
-- No time-series analysis
-- No alerting built-in
-- Manual refresh needed (reload page)
-
-## Re-enabling Elasticsearch (Optional)
-
-If you want both visualizations:
-
-1. Keep the JSON file output
-2. Add back the line-by-line stdout output:
-
-```go
-if pOut.Quantity > 0 {
-    // For Elasticsearch
-    pOutJSON, _ := json.Marshal(pOut)
-    fmt.Println(string(pOutJSON))
-
-    // For map visualization
-    allInventory = append(allInventory, item)
-}
-```
-
-This way Filebeat can still collect logs while the map uses the JSON file.
+| Marker | Bottles matching the filters |
+| --- | --- |
+| Red | 1–5 |
+| Orange | 6–10 |
+| Green | 11 or more |
 
 ## Troubleshooting
 
-### Map shows "Loading..." forever
-- Check browser console for errors
-- Verify `inventory.json` exists in same directory as `map.html`
-- Confirm JSON file is valid (not empty, proper format)
+- **Map unavailable** — Browse the store list while checking the Maps configuration and allowed origins. Stores without coordinates remain listed.
+- **One region unavailable** — The other region stays usable. Totals exclude the unavailable region. Check its file and choose **Retry**.
+- **Inventory could not be loaded** — Check the selected region's filename and HTTP response. The file should contain a JSON array, with `[]` representing confirmed zero stock. Select another region or choose **Try again** after correcting the file.
+- **No matches** — Check the listing type and product selection. If the entire region has no stock, try another region.
 
-### Map shows "Failed to load inventory data"
-- **Most common cause**: Opening `map.html` directly as a file (file:// URL) instead of through a web server
-  - **Solution**: Start a local web server: `python3 -m http.server 8000` and access via http://localhost:8000/map.html
-- Ensure `inventory.json` is in the same directory as `map.html`
-- Verify the tracker completed successfully
-- Check browser console for CORS or fetch errors
+## Hosting and refreshes
 
-### No markers appear on map
-- Check if `inventory.json` has any items with quantity > 0
-- Look for JavaScript errors in browser console
-- Verify lat/lon coordinates are valid
+Serve only the UI assets, browser configuration and regional inventory files. In Kubernetes, write the JSON files to a shared volume and serve that volume from the web server alongside the UI. The map shows a snapshot. Historical analysis requires a separate data pipeline.
 
-### Map doesn't load at all
-- Verify your Google Maps API key is valid
-- Check if Maps JavaScript API is enabled in Google Cloud Console
-- Look for API key errors in browser console
-
-## Next Steps
-
-Consider adding:
-- Product filtering (show only specific bourbons)
-- Search functionality
-- Export to CSV
-- Email alerts when specific products come in stock
-- Historical comparison (store previous runs)
+The scheduled inventory workflow uploads artifacts after a successful refresh. The separate Cloudflare Pages workflow publishes the latest successful artifacts on a frontend deployment. A refresh alone does not publish new files to Pages.
