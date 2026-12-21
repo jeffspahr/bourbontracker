@@ -29,7 +29,7 @@ jobs:
         run: go build -o tracker ./cmd/tracker
 
       - name: Download previous inventory for caching
-        uses: dawidd6/action-download-artifact@v24
+        uses: dawidd6/action-download-artifact@v28
         with:
           workflow: inventory-refresh.yml
           workflow_conclusion: success
@@ -49,6 +49,8 @@ jobs:
             # Copy as .previous for alerter comparison
             cp "$LATEST/inventory-va.json" inventory-va.json.previous 2>/dev/null || echo "No VA inventory cached"
             cp "$LATEST/inventory-nc.json" inventory-nc.json.previous 2>/dev/null || echo "No NC inventory cached"
+            # The tracker reads the active filename for product freshness.
+            cp "$LATEST/inventory-nc.json" inventory-nc.json 2>/dev/null || echo "No NC cache to restore"
             ls -lh inventory-*.json* 2>/dev/null || echo "No cached inventory files"
           else
             echo "No previous inventory found - will perform full scan"
@@ -93,7 +95,7 @@ jobs:
         timeout-minutes: 5
 
       - name: Upload inventory artifacts
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: inventory-${{ github.run_number }}
           path: |
