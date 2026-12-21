@@ -15,9 +15,9 @@ type InventoryItem struct {
 	Quantity    int       `json:"bt.quantity"`
 	StoreID     string    `json:"bt.storeId"`
 	StoreURL    string    `json:"bt.storeurl"`
-	State       string    `json:"bt.state"`        // VA, NC, etc.
-	County      string    `json:"bt.county"`       // For NC counties
-	ListingType string    `json:"bt.listingType"`  // Listed, Limited, Allocation, Barrel, Christmas
+	State       string    `json:"bt.state"`       // VA, NC, etc.
+	County      string    `json:"bt.county"`      // For NC counties
+	ListingType string    `json:"bt.listingType"` // Listed, Limited, Allocation, Barrel, Christmas
 }
 
 // Location represents geographic coordinates
@@ -62,45 +62,24 @@ func DefaultConfig() Config {
 	}
 }
 
-// NormalizeProductName standardizes product names across different sources
-// to ensure consistent filtering and display in the UI
+var (
+	productNames = strings.NewReplacer(
+		"Blantons", "Blanton's",
+		"EH Taylor", "E.H. Taylor",
+		"E H Taylor", "E.H. Taylor",
+		"Weller CYPB", "Weller C.Y.P.B.",
+		"Weller Cypb", "Weller C.Y.P.B.",
+		"Pappy Van Winkle's", "Pappy Van Winkle",
+	)
+	staggPattern = regexp.MustCompile(`\bStagg Jr\b\.*`)
+	yearPattern  = regexp.MustCompile(`(?i)(\d+)\s*-?\s*(y|yr|year)\b`)
+	sizePattern  = regexp.MustCompile(`(?i)(\d+)\s*ml\b`)
+)
+
+// NormalizeProductName is also applied to previously normalized inventory by the alerter.
 func NormalizeProductName(name string) string {
-	// Trim whitespace
-	name = strings.TrimSpace(name)
-
-	// Common normalizations
-	replacements := map[string]string{
-		"Blantons":           "Blanton's",
-		"EH Taylor":          "E.H. Taylor",
-		"E H Taylor":         "E.H. Taylor",
-		"Stagg Jr":           "Stagg Jr.",
-		"Weller CYPB":        "Weller C.Y.P.B.",
-		"Weller Cypb":        "Weller C.Y.P.B.",
-		"Pappy Van Winkle's": "Pappy Van Winkle",
-		"Van Winkle":         "Pappy Van Winkle",
-	}
-
-	// Apply direct replacements
-	for old, new := range replacements {
-		if strings.Contains(name, old) {
-			name = strings.ReplaceAll(name, old, new)
-		}
-	}
-
-	// Normalize year suffixes (23yr, 23 Year, 23-year → 23 Year)
-	yearPattern := regexp.MustCompile(`(\d+)\s*-?\s*(yr|year|Year)`)
+	name = productNames.Replace(strings.Join(strings.Fields(name), " "))
+	name = staggPattern.ReplaceAllString(name, "Stagg Jr.")
 	name = yearPattern.ReplaceAllString(name, "$1 Year")
-
-	// Normalize bottle sizes - add space before ml/ML
-	sizePattern := regexp.MustCompile(`(\d+)(ml|ML)`)
-	name = sizePattern.ReplaceAllString(name, "$1 $2")
-
-	// Standardize ml casing
-	name = strings.ReplaceAll(name, "ML", "ml")
-
-	// Remove extra whitespace
-	spacePattern := regexp.MustCompile(`\s+`)
-	name = spacePattern.ReplaceAllString(name, " ")
-
-	return strings.TrimSpace(name)
+	return sizePattern.ReplaceAllString(name, "$1 ml")
 }

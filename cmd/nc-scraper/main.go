@@ -10,8 +10,10 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/PuerkitoBio/goquery"
+	"github.com/jeffspahr/bourbontracker/pkg/tracker"
 )
 
 // NCProduct represents a product from NC ABC warehouse
@@ -25,9 +27,9 @@ type NCProduct struct {
 }
 
 var (
-	outputFile = flag.String("output", "nc-products.json", "Output JSON file")
+	outputFile  = flag.String("output", "nc-products.json", "Output JSON file")
 	listingType = flag.String("listing", "", "Filter by listing type (Limited, Allocation, Listed, Barrel, Christmas)")
-	minCases   = flag.Int("min-cases", 0, "Minimum cases available to include")
+	minCases    = flag.Int("min-cases", 0, "Minimum cases available to include")
 )
 
 func main() {
@@ -35,7 +37,8 @@ func main() {
 
 	fmt.Fprintf(os.Stderr, "Fetching NC ABC warehouse stock data...\n")
 
-	resp, err := http.Get("https://abc2.nc.gov/StoresBoards/Stocks")
+	client := &http.Client{Timeout: 30 * time.Second}
+	resp, err := client.Get("https://abc2.nc.gov/StoresBoards/Stocks")
 	if err != nil {
 		log.Fatalf("Failed to fetch stock page: %v", err)
 	}
@@ -66,7 +69,7 @@ func main() {
 		log.Fatalf("Failed to marshal JSON: %v", err)
 	}
 
-	if err := os.WriteFile(*outputFile, data, 0644); err != nil {
+	if err := tracker.WriteSnapshot(*outputFile, data); err != nil {
 		log.Fatalf("Failed to write output file: %v", err)
 	}
 
@@ -130,11 +133,14 @@ func parseStockPage(html string) ([]NCProduct, error) {
 		products = append(products, product)
 	})
 
+	if len(products) == 0 {
+		return nil, fmt.Errorf("stock report contains no product rows")
+	}
 	return products, nil
 }
 
 func filterProducts(products []NCProduct) []NCProduct {
-	var filtered []NCProduct
+	filtered := make([]NCProduct, 0)
 
 	for _, p := range products {
 		// Filter by listing type if specified

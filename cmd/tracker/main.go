@@ -4,9 +4,10 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"io/ioutil"
 	"log"
 	"os"
+	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/jeffspahr/bourbontracker/pkg/nc/wake"
@@ -32,6 +33,13 @@ type inventoryOutput struct {
 
 func main() {
 	flag.Parse()
+	if *enableVA && *enableWake {
+		vaPath, vaErr := filepath.Abs(*outputVAFile)
+		ncPath, ncErr := filepath.Abs(*outputNCFile)
+		if vaErr != nil || ncErr != nil || vaPath == ncPath {
+			log.Fatal("VA and NC require separate, valid output paths")
+		}
+	}
 
 	var vaInventory []tracker.InventoryItem
 	var ncInventory []tracker.InventoryItem
@@ -59,14 +67,6 @@ func main() {
 		fmt.Fprintf(os.Stderr, "  Found %d items\n", len(items))
 
 		vaInventory = items
-
-		if err := writeInventory(inventoryOutput{
-			label: "VA",
-			path:  *outputVAFile,
-			items: vaInventory,
-		}); err != nil {
-			log.Fatalf("Failed to write VA inventory file: %v", err)
-		}
 	}
 
 	// Run Wake County tracker
@@ -79,6 +79,7 @@ func main() {
 			log.Fatalf("Failed to initialize Wake County tracker: %v", err)
 		}
 
+		existingNCInventory = currentWakeInventory(existingNCInventory, wakeTracker.ProductCodes())
 		// Determine which products need updating based on age and listing type
 		productsToUpdate := getProductsNeedingUpdate(wakeTracker, existingNCInventory)
 		wakeTracker.SetProductsToTrack(productsToUpdate)
@@ -100,18 +101,22 @@ func main() {
 		// Track succeeds only when every selected product was refreshed. Include
 		// successful zero-stock products when removing their previous records.
 		ncInventory = mergeInventory(existingNCInventory, items, productsToUpdate)
-
-		if err := writeInventory(inventoryOutput{
-			label: "NC",
-			path:  *outputNCFile,
-			items: ncInventory,
-		}); err != nil {
-			log.Fatalf("Failed to write NC inventory file: %v", err)
-		}
 	}
 
 	if !*enableVA && !*enableWake {
 		log.Fatal("No trackers enabled. Use -va or -wake flags.")
+	}
+
+	// Do not advance one regional snapshot if the other lookup failed.
+	if *enableVA {
+		if err := writeInventory(inventoryOutput{label: "VA", path: *outputVAFile, items: vaInventory}); err != nil {
+			log.Fatalf("Failed to write VA inventory file: %v", err)
+		}
+	}
+	if *enableWake {
+		if err := writeInventory(inventoryOutput{label: "NC", path: *outputNCFile, items: ncInventory}); err != nil {
+			log.Fatalf("Failed to write NC inventory file: %v", err)
+		}
 	}
 
 	fmt.Fprintf(os.Stderr, "\n")
@@ -134,7 +139,7 @@ func writeInventory(output inventoryOutput) error {
 		return err
 	}
 
-	if err := ioutil.WriteFile(output.path, inventoryJSON, 0644); err != nil {
+	if err := tracker.WriteSnapshot(output.path, inventoryJSON); err != nil {
 		return err
 	}
 
@@ -144,7 +149,7 @@ func writeInventory(output inventoryOutput) error {
 
 // loadExistingInventory loads the existing inventory file
 func loadExistingInventory(filename string) []tracker.InventoryItem {
-	data, err := ioutil.ReadFile(filename)
+	data, err := os.ReadFile(filename)
 	if err != nil {
 		// File doesn't exist or can't be read, return empty inventory
 		fmt.Fprintf(os.Stderr, "No existing inventory found, will create fresh data\n")
@@ -158,6 +163,17 @@ func loadExistingInventory(filename string) []tracker.InventoryItem {
 	}
 
 	return inventory
+}
+
+// A removed catalog entry is never queried again, so drop its stale rows before merging.
+func currentWakeInventory(cache []tracker.InventoryItem, codes []string) []tracker.InventoryItem {
+	active := make(map[string]bool)
+	for _, code := range codes {
+		active[code] = true
+	}
+	return slices.DeleteFunc(cache, func(item tracker.InventoryItem) bool {
+		return item.State != "NC" || item.County != "Wake" || !active[item.ProductID]
+	})
 }
 
 // getProductsNeedingUpdate determines which NC products need updating
@@ -199,14 +215,11 @@ func getProductsNeedingUpdate(wakeTracker *wake.Tracker, existingInventory []tra
 
 		// "Listed" products: update every 24 hours
 		// Other types (Limited, Allocation, Barrel, Christmas): update every hour
-		needsUpdate := false
+		ttl := time.Hour
 		if listingType == "Listed" {
-			needsUpdate = age > 24*time.Hour
-		} else {
-			needsUpdate = age > 1*time.Hour
+			ttl = 24 * time.Hour
 		}
-
-		if needsUpdate {
+		if age < 0 || age >= ttl {
 			productsToUpdate = append(productsToUpdate, ncCode)
 		}
 	}
