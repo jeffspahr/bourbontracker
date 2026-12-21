@@ -55,7 +55,7 @@ func WaitUntil(ctx context.Context, next time.Time) error {
 		return err
 	}
 	if deadline, ok := ctx.Deadline(); ok && !next.Before(deadline) {
-		return fmt.Errorf("retry delay exceeds lookup deadline")
+		return fmt.Errorf("retry delay of %v exceeds lookup deadline", time.Until(next).Round(time.Millisecond))
 	}
 	if wait := time.Until(next); wait > 0 {
 		select {

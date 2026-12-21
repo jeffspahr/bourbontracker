@@ -159,17 +159,27 @@ func main() {
 // Report even a failed scan before the CLI exits. Keep product data and raw
 // errors out of the job summary. A reporting failure must not affect stock.
 func reportRequests(region string, stats tracker.RequestStats, elapsed time.Duration) {
-	totals := fmt.Sprintf("%d requests, %d retries, %d HTTP 429, %d HTTP 503, %v cooldown, %v elapsed",
-		stats.Requests, stats.Retries, stats.RateLimited, stats.Unavailable,
-		stats.Cooldown.Round(time.Millisecond), elapsed.Round(time.Millisecond))
-	fmt.Fprintf(os.Stderr, "  %s — %s\n", region, totals)
+	cooldown := stats.Cooldown.Round(time.Millisecond)
+	elapsed = elapsed.Round(time.Millisecond)
+	fmt.Fprintf(os.Stderr, "  %s — requests=%d retries=%d http_429=%d http_503=%d cooldown=%v elapsed=%v\n",
+		region, stats.Requests, stats.Retries, stats.RateLimited, stats.Unavailable, cooldown, elapsed)
 	path := os.Getenv("GITHUB_STEP_SUMMARY")
 	if path == "" {
 		return
 	}
 	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0600)
 	if err == nil {
-		_, err = fmt.Fprintf(file, "- **%s** — %s\n", region, totals)
+		// Each Actions step gets its own summary file. Append the first
+		// region immediately in case the next region never finishes.
+		var info os.FileInfo
+		info, err = file.Stat()
+		if err == nil && info.Size() == 0 {
+			_, err = fmt.Fprintln(file, "| Region | Requests | Retries | HTTP 429 | HTTP 503 | Cooldown | Elapsed |\n|---|---:|---:|---:|---:|---:|---:|")
+		}
+		if err == nil {
+			_, err = fmt.Fprintf(file, "| %s | %d | %d | %d | %d | %v | %v |\n",
+				region, stats.Requests, stats.Retries, stats.RateLimited, stats.Unavailable, cooldown, elapsed)
+		}
 		if closeErr := file.Close(); err == nil {
 			err = closeErr
 		}

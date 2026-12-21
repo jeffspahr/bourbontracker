@@ -198,10 +198,10 @@ func TestWakeRefreshCLI(t *testing.T) {
 			if readErr != nil || !strings.Contains(string(report), "NC Wake County ABC") {
 				t.Fatalf("missing Wake summary: %s err=%v", report, readErr)
 			}
-			if mode == "http-error" && !strings.Contains(string(report), "3 requests, 2 retries, 0 HTTP 429, 3 HTTP 503") {
+			if mode == "http-error" && !strings.Contains(string(report), "| NC Wake County ABC | 3 | 2 | 0 | 3 |") {
 				t.Fatalf("missing counts for failed refresh: %s", report)
 			}
-			if mode == "recent-empty" && !strings.Contains(string(report), "0 requests, 0 retries") {
+			if mode == "recent-empty" && !strings.Contains(string(report), "| NC Wake County ABC | 0 | 0 |") {
 				t.Fatalf("incorrect counts for cached scan: %s", report)
 			}
 			data, err := os.ReadFile(cache)
@@ -293,8 +293,8 @@ func TestNonexistentVAStoreDoesNotBlockWakeCLI(t *testing.T) {
 		t.Fatalf("refresh failed: err=%v output=%s", err, output)
 	}
 	report, err := os.ReadFile(summary)
-	if err != nil || !strings.Contains(string(report), "VA ABC") || !strings.Contains(string(report), "NC Wake County ABC") ||
-		!strings.Contains(string(report), "2 requests, 0 retries") || strings.Contains(string(report), "Fixture") {
+	if err != nil || strings.Count(string(report), "| Region |") != 1 || !strings.Contains(string(report), "| NC Wake County ABC | 1 | 0 |") ||
+		!strings.Contains(string(report), "| VA ABC | 2 | 0 |") || strings.Contains(string(report), "Fixture") {
 		t.Fatalf("expected aggregate totals for both regions: %s err=%v", report, err)
 	}
 	vaData, err := os.ReadFile(filepath.Join(dir, "inventory-va.json"))
@@ -388,7 +388,7 @@ func TestRequestSummaryIncludesElapsedCooldown(t *testing.T) {
 		Requests: 381, Retries: 1, RateLimited: 1, Cooldown: 30 * time.Second,
 	}, 150*time.Second)
 	data, err := os.ReadFile(path)
-	if err != nil || !strings.Contains(string(data), "1 HTTP 429, 0 HTTP 503, 30s cooldown, 2m30s elapsed") {
+	if err != nil || !strings.Contains(string(data), "| VA ABC | 381 | 1 | 1 | 0 | 30s | 2m30s |") {
 		t.Fatalf("incorrect summary: %s err=%v", data, err)
 	}
 }

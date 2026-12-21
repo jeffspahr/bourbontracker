@@ -228,6 +228,9 @@ func TestLookupStops(t *testing.T) {
 				if err == nil || items != nil || attempts != 1 || time.Since(start) > 2*time.Second {
 					t.Fatalf("attempts=%d, elapsed=%v, items=%v, err=%v", attempts, time.Since(start), items, err)
 				}
+				if tc.header == "120" && !strings.Contains(err.Error(), "2m0s") {
+					t.Fatalf("missing requested delay: %v", err)
+				}
 				if tc.cancel && !errors.Is(err, context.Canceled) {
 					t.Fatalf("lost cancellation: %v", err)
 				}
