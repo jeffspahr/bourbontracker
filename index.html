@@ -1047,6 +1047,11 @@
             const top = Math.max(0, dropdown.getBoundingClientRect().top - viewport.offsetTop);
             const space = Math.max(80, Math.floor(viewport.height - top - 4));
             dropdown.style.setProperty('--picker-space', space + 'px');
+            // Preserve keyboard focus when shrinking the list clips its last visible row.
+            const focused = document.activeElement;
+            if (focused?.type === 'checkbox' && dropdown.contains(focused) && focused.matches(':focus-visible')) {
+                focused.closest('.product-option').scrollIntoView({ block: 'nearest' });
+            }
         }
 
         function closeDropdown(restoreFocus = false) {

@@ -285,6 +285,21 @@ test('an open picker follows the keyboard and keeps its place until the query ch
     assert.equal(dropdown.scrollTop, 240);
     assert.equal(dropdown.querySelector('.product-option'), option);
 
+    // A focused keyboard selection may fall below the new bottom edge.
+    const checkbox = option.querySelector('input[type="checkbox"]');
+    app.context.document.activeElement = checkbox;
+    checkbox.closest = () => option;
+    let aligned = false;
+    option.scrollIntoView = () => { aligned = true; };
+    checkbox.matches = () => false;
+    viewport.dispatchEvent(new Event('resize'));
+    frame();
+    assert.equal(aligned, false, 'pointer selection does not move the page');
+    checkbox.matches = selector => selector === ':focus-visible';
+    viewport.dispatchEvent(new Event('resize'));
+    frame();
+    assert.equal(aligned, true);
+
     search.value = 'two';
     app.run("handleProductSearch({type:'input', target:document.getElementById('product-search')})");
     assert.equal(dropdown.scrollTop, 0);
