@@ -103,7 +103,6 @@ func (m *Mailer) SendAlert(subscriber Subscriber, items []AlertItem) error {
 		return fmt.Errorf("failed to send email to subscriber %s: %w", subscriber.ID, err)
 	}
 
-	log.Printf("Sent alert to subscriber %s (%d items)", subscriber.ID, len(items))
 	return nil
 }
 
@@ -125,7 +124,7 @@ func (m *Mailer) SendAlertBatch(subscribers []Subscriber, itemsPerSubscriber map
 			time.Sleep(500 * time.Millisecond)
 		}
 		if err := m.SendAlert(sub, items); err != nil {
-			log.Printf("ERROR: %v", err)
+			// Provider errors can contain individual addresses and message IDs.
 			errorCount++
 			continue
 		}
@@ -133,7 +132,7 @@ func (m *Mailer) SendAlertBatch(subscribers []Subscriber, itemsPerSubscriber map
 		sentCount++
 	}
 
-	log.Printf("Alert batch complete: %d sent, %d errors", sentCount, errorCount)
+	log.Printf("Alert batch complete: sent=%d failed=%d", sentCount, errorCount)
 
 	if errorCount > 0 {
 		return fmt.Errorf("%d email(s) failed to send", errorCount)
@@ -158,13 +157,8 @@ func (m *Mailer) send(to, subject, htmlBody, textBody string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second*30)
 	defer cancel()
 
-	_, id, err := m.mg.Send(ctx, message)
-	if err != nil {
-		return err
-	}
-
-	log.Printf("Mailgun message sent with ID: %s", id)
-	return nil
+	_, _, err := m.mg.Send(ctx, message)
+	return err
 }
 
 // Subject is shared by dry-run previews and delivered emails.

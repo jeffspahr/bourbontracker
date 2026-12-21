@@ -670,6 +670,7 @@
         let infoWindow;
         let allInventory = [];
         let allProducts = Object.create(null);
+        let pickerMatches = [];
         let selectedProducts = new Set();
         let selectedRegion = 'all';
         let selectedListing = 'all';
@@ -921,15 +922,29 @@
                         firstOption?.focus();
                     }
                 });
-                document.getElementById('product-dropdown').addEventListener('keydown', event => {
+                const dropdown = document.getElementById('product-dropdown');
+                dropdown.addEventListener('scroll', () => {
+                    // Extend the list before a swipe reaches the bottom. Keep existing rows in place.
+                    if (dropdown.scrollHeight - dropdown.scrollTop <= 2 * dropdown.clientHeight) {
+                        appendProductOptions();
+                    }
+                }, { passive: true });
+                dropdown.addEventListener('keydown', event => {
                     if (event.target.type !== 'checkbox') return;
                     const row = event.target.closest('.product-option');
+                    // Native Tab must have a real next checkbox before the browser moves focus.
+                    if (!row.nextElementSibling && (event.key === 'ArrowDown' || (event.key === 'Tab' && !event.shiftKey))) {
+                        appendProductOptions();
+                    }
                     let target;
                     switch (event.key) {
                         case 'ArrowUp': target = row.previousElementSibling.querySelector('input') || searchInput; break;
                         case 'ArrowDown': target = row.nextElementSibling?.querySelector('input'); break;
                         case 'Home': target = event.currentTarget.querySelector('input'); break;
-                        case 'End': target = event.currentTarget.lastElementChild.querySelector('input'); break;
+                        case 'End':
+                            appendProductOptions(pickerMatches.length);
+                            target = dropdown.lastElementChild.querySelector('input');
+                            break;
                         default: return;
                     }
                     event.preventDefault();
@@ -946,8 +961,6 @@
 
                 // Close dropdown when clicking outside or pressing Escape
                 document.addEventListener('click', (e) => {
-                    const dropdown = document.getElementById('product-dropdown');
-
                     if (!container.contains(e.target) && dropdown.style.display === 'block') {
                         closeDropdown();
                     }
@@ -1062,6 +1075,7 @@
             pickerLayoutWidth = 0;
             dropdown.style.removeProperty('--picker-space');
             document.getElementById('product-filter-container').classList.remove('picker-open');
+            pickerMatches = [];
             dropdown.replaceChildren();
         }
 
@@ -1072,11 +1086,8 @@
                 fitProductDropdown();
                 return;
             }
-            const filtered = matchingProducts();
-            updateSelectButton(filtered.length);
-
-            // Sort by quantity (most popular first)
-            filtered.sort((a, b) => b[1].quantity - a[1].quantity);
+            pickerMatches = matchingProducts().sort((a, b) => b[1].quantity - a[1].quantity);
+            updateSelectButton(pickerMatches.length);
 
             // Keep the panel open for empty searches so there is useful feedback.
             dropdown.innerHTML = '';
@@ -1089,7 +1100,7 @@
             const headerText = document.createElement('span');
             headerText.className = 'dropdown-header-text';
             headerText.setAttribute('role', 'status');
-            headerText.textContent = selectionStatus(filtered.length);
+            headerText.textContent = selectionStatus(pickerMatches.length);
 
             const doneBtn = document.createElement('button');
             doneBtn.className = 'dropdown-done-btn';
@@ -1103,8 +1114,27 @@
             header.appendChild(doneBtn);
             dropdown.appendChild(header);
 
-            // Add product options
-            filtered.forEach(([productId, info]) => {
+            if (pickerMatches.length) {
+                appendProductOptions();
+            } else {
+                const empty = document.createElement('p');
+                empty.className = 'search-empty';
+                empty.setAttribute('role', 'status');
+                empty.textContent = 'No matching products. Try another name or product ID.';
+                dropdown.appendChild(empty);
+            }
+            dropdown.style.display = 'block';
+            if (opening) {
+                document.getElementById('product-filter-container').classList.add('picker-open');
+                fitProductDropdown();
+            }
+        }
+
+        function appendProductOptions(count = 100) {
+            if (!pickerMatches.length) return;
+            const dropdown = document.getElementById('product-dropdown');
+            const start = dropdown.childElementCount - 1; // The first child is the status header.
+            for (const [productId, info] of pickerMatches.slice(start, start + count)) {
                 const option = document.createElement('label');
                 option.className = 'product-option';
 
@@ -1126,18 +1156,6 @@
                 option.appendChild(label);
 
                 dropdown.appendChild(option);
-            });
-            if (filtered.length === 0) {
-                const empty = document.createElement('p');
-                empty.className = 'search-empty';
-                empty.setAttribute('role', 'status');
-                empty.textContent = 'No matching products. Try another name or product ID.';
-                dropdown.appendChild(empty);
-            }
-            dropdown.style.display = 'block';
-            if (opening) {
-                document.getElementById('product-filter-container').classList.add('picker-open');
-                fitProductDropdown();
             }
         }
 
@@ -1151,7 +1169,7 @@
 
             const dropdown = document.getElementById('product-dropdown');
             const headerText = dropdown.querySelector('.dropdown-header-text');
-            if (headerText) headerText.textContent = selectionStatus(dropdown.childElementCount - 1);
+            if (headerText) headerText.textContent = selectionStatus(pickerMatches.length);
             applyFilters();
         }
 
@@ -1164,10 +1182,13 @@
             }
 
             // Keep bulk selections from adding thousands of tab stops to the filters.
-            if (selectedProducts.size > 8) {
-                const review = document.createElement('button');
+            const summaryThreshold = 8;
+            let review;
+            const reviewLabel = () => `${selectedProducts.size.toLocaleString()} selected · ${expanded ? 'Collapse' : 'Show all'}`;
+            if (selectedProducts.size > summaryThreshold) {
+                review = document.createElement('button');
                 review.className = 'filter-btn filter-btn-clear';
-                review.textContent = `${selectedProducts.size.toLocaleString()} selected · ${expanded ? 'Collapse' : 'Show all'}`;
+                review.textContent = reviewLabel();
                 review.setAttribute('aria-expanded', String(expanded));
                 review.onclick = () => {
                     updateSelectedProductsDisplay(!expanded);
@@ -1195,10 +1216,16 @@
                     const neighbor = chip.nextElementSibling || chip.previousElementSibling;
                     selectedProducts.delete(productId);
                     chip.remove();
-                    if (expanded || !selectedProducts.size) updateSelectedProductsDisplay();
+                    // Keep the other controls in place so repeated removals preserve scroll and focus.
+                    if (review && selectedProducts.size <= summaryThreshold) {
+                        review.remove();
+                        review = null;
+                    } else if (review) {
+                        review.textContent = reviewLabel();
+                    }
                     applyFilters();
                     if (event.detail === 0) {
-                        const next = expanded ? container.querySelector('button') : neighbor?.querySelector('button');
+                        const next = neighbor?.querySelector('button');
                         (next || document.getElementById('product-search')).focus();
                     }
                 };

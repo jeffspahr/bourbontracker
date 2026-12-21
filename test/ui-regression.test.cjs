@@ -28,8 +28,24 @@ class Element {
     }
     set innerHTML(value) { this.children = []; this._html = value; }
     get innerHTML() { return this._html || ''; }
-    appendChild(child) { this.children.push(child); return child; }
-    append(...children) { this.children.push(...children); }
+    get childElementCount() { return this.children.length; }
+    get lastElementChild() { return this.children.at(-1); }
+    appendChild(child) { this.children.push(child); child.parentElement = this; return child; }
+    append(...children) { children.forEach(child => this.appendChild(child)); }
+    get previousElementSibling() {
+        const siblings = this.parentElement.children;
+        return siblings[siblings.indexOf(this) - 1] || null;
+    }
+    get nextElementSibling() {
+        const siblings = this.parentElement.children;
+        return siblings[siblings.indexOf(this) + 1] || null;
+    }
+    remove() {
+        if (!this.parentElement) return;
+        const siblings = this.parentElement.children;
+        siblings.splice(siblings.indexOf(this), 1);
+        this.parentElement = null;
+    }
     replaceChildren(...children) { this.children = children; }
     setAttribute(name, value) { this.attributes.set(name, String(value)); }
     getAttribute(name) { return this.attributes.get(name) ?? null; }
@@ -37,14 +53,15 @@ class Element {
     removeAttribute(name) { this.attributes.delete(name); }
     addEventListener() {}
     contains(target) { return target === this || this.children.some(child => child.contains?.(target)); }
-    focus() {}
+    focus() { this.focused = true; }
     querySelector(selector) {
         return this.querySelectorAll(selector)[0] || null;
     }
     querySelectorAll(selector) {
         const matches = child => selector.startsWith('.')
             ? child.className.split(' ').includes(selector.slice(1))
-            : selector === 'input[type="checkbox"]' && child.type === 'checkbox';
+            : selector === 'input[type="checkbox"]' ? child.type === 'checkbox'
+            : child.tagName === selector.toUpperCase();
         return this.children.flatMap(child => [
             ...(matches(child) ? [child] : []),
             ...(child.querySelectorAll?.(selector) || [])
@@ -429,6 +446,115 @@ test('bulk selection stays compact and closing the picker releases option contro
     const summary = app.getElement('selected-products').children;
     assert.equal(summary.length, 1);
     assert.match(summary[0].textContent, /100 selected/);
+});
+
+test('large product searches append sorted results and preserve all matches for selection', async () => {
+    const rows = Array.from({ length: 251 }, (_, i) => ({
+        ...inventoryItem('VA', 'match-' + i), 'bt.quantity': i + 1
+    }));
+    const app = application(async () => response([...rows, inventoryItem('VA', 'other')]));
+    const search = app.getElement('product-search');
+    const dropdown = app.getElement('product-dropdown');
+    const listeners = {};
+    dropdown.addEventListener = (name, fn) => { listeners[name] = fn; };
+    await app.run('loadInventory()');
+    search.value = 'match-';
+    const type = () => app.run("handleProductSearch({type: 'input'})");
+    type();
+    const options = () => dropdown.querySelectorAll('.product-option');
+    const first = options()[0];
+    const batch = options().length;
+    assert.ok(batch > 0 && batch < rows.length);
+    assert.equal(app.getElement('select-products-button').textContent, 'Select 251');
+    first.querySelector('input').onchange();
+    assert.match(dropdown.querySelector('.dropdown-header-text').textContent, /251 matches · 1 selected/);
+    assert.ok(app.run('selectedProducts.has("VA:match-250")'));
+
+    Object.assign(dropdown, { clientHeight: 300, scrollHeight: 6000, scrollTop: 10 });
+    listeners.scroll();
+    assert.equal(options().length, batch);
+    dropdown.scrollTop = 5650;
+    listeners.scroll();
+    assert.equal(options()[0], first);
+    assert.equal(dropdown.scrollTop, 5650);
+    assert.ok(options().length > batch);
+    for (let i = 0; i <= Math.ceil(rows.length / batch); i++) listeners.scroll();
+    assert.deepEqual(options().map(row => row.children[1].textContent), rows.map(item => item['bt.productName']).reverse());
+
+    search.value = 'match-250';
+    type();
+    listeners.scroll();
+    assert.equal(dropdown.scrollTop, 0);
+    assert.equal(options().length, 1);
+    assert.equal(options()[0].querySelector('input').checked, true);
+    search.value = 'match-';
+    type();
+    assert.equal(options().length, batch);
+    app.run('selectAllProducts()');
+    assert.equal(app.run('selectedProducts.size'), 251);
+    assert.equal(app.run('selectedProducts.has("VA:other")'), false);
+    listeners.scroll();
+    assert.equal(dropdown.childElementCount, 0);
+});
+
+test('keyboard browsing crosses unloaded product boundaries and End reaches the final result', async () => {
+    const rows = Array.from({ length: 501 }, (_, i) => inventoryItem('VA', String(i)));
+    const app = application(async () => response(rows));
+    const dropdown = app.getElement('product-dropdown');
+    let keydown;
+    dropdown.addEventListener = (name, fn) => { if (name === 'keydown') keydown = fn; };
+    await app.run('loadInventory()');
+    app.run("handleProductSearch({type: 'click'})");
+    const atEnd = (key, shiftKey = false) => {
+        const row = dropdown.lastElementChild;
+        const target = row.querySelector('input');
+        target.closest = () => row;
+        let prevented = false;
+        keydown({ key, target, currentTarget: dropdown, shiftKey, preventDefault() { prevented = true; } });
+        return { row, prevented };
+    };
+    assert.equal(atEnd('Tab', true).row.nextElementSibling, null);
+    const tab = atEnd('Tab');
+    assert.ok(tab.row.nextElementSibling);
+    assert.equal(tab.prevented, false);
+    const arrow = atEnd('ArrowDown');
+    assert.equal(arrow.row.nextElementSibling.querySelector('input').focused, true);
+    assert.equal(atEnd('End').prevented, true);
+    assert.equal(dropdown.querySelectorAll('input').length, rows.length);
+    assert.equal(dropdown.lastElementChild.querySelector('input').focused, true);
+    assert.equal(atEnd('Tab').row.nextElementSibling, null);
+    atEnd('Home');
+    assert.equal(dropdown.querySelector('input').focused, true);
+});
+
+test('removing a product keeps the expanded review, nearby controls and keyboard focus', async () => {
+    const app = application(async () => response(Array.from({ length: 12 }, (_, i) => inventoryItem('VA', String(i)))));
+    await app.run('loadInventory()');
+    app.run('selectAllProducts()');
+    const list = app.getElement('selected-products');
+    list.children[0].onclick();
+    const summary = list.children[0];
+    const buttons = () => list.querySelectorAll('.product-chip-remove');
+    const next = buttons()[6];
+    let focused = null;
+    next.focus = () => { focused = next; };
+    buttons()[5].onclick({ detail: 0 });
+    assert.equal(buttons().length, 11);
+    assert.equal(buttons()[5], next);
+    assert.equal(focused, next);
+    assert.equal(list.children[0], summary);
+    assert.equal(summary.getAttribute('aria-expanded'), 'true');
+    assert.match(summary.textContent, /11 selected/);
+    assert.equal(app.run('selectedProducts.has("VA:5")'), false);
+    focused = null;
+    for (let n = 10; n >= 8; n--) {
+        buttons()[0].onclick({ detail: 1 });
+        assert.equal(buttons().length, n);
+    }
+    assert.equal(focused, null, 'pointer removal leaves focus alone');
+    assert.equal(list.children.length, 8, 'the summary disappears at eight without rebuilding the review');
+    assert.equal(buttons()[2], next);
+    assert.equal(app.getElement('unique-products').textContent, '8');
 });
 
 test('Escape dismisses the picker without triggering the native search clear action', async () => {

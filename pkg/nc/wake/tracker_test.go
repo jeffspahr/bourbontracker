@@ -1,6 +1,8 @@
 package wake
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -8,7 +10,10 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 type stubTransport func(*http.Request) (*http.Response, error)
@@ -64,24 +69,172 @@ func TestTrackRejectsUnknownSelection(t *testing.T) {
 	}
 }
 
-func TestTrackRejectsPartialRefresh(t *testing.T) {
-	tr := &Tracker{products: map[string]NCProduct{"00026": {}, "failed": {}}, client: &http.Client{Transport: stubTransport(func(r *http.Request) (*http.Response, error) {
-		if err := r.ParseForm(); err != nil {
-			return nil, err
-		}
-		if r.Form.Get("productSearch") == "failed" {
-			return response(503, "unavailable"), nil
-		}
-		data, err := os.ReadFile("testdata/in-stock.html")
-		if err != nil {
-			return nil, err
-		}
-		return response(200, string(data)), nil
-	})}}
-	items, err := tr.Track()
-	if err == nil || items != nil || !strings.Contains(err.Error(), "1 of 2 products failed") {
-		t.Fatalf("partial refresh accepted: items=%v err=%v", items, err)
+func lookupTracker(codes []string, transport stubTransport) *Tracker {
+	products := make(map[string]NCProduct)
+	for _, code := range codes {
+		products[code] = NCProduct{NCCode: code}
 	}
+	return &Tracker{products: products, client: &http.Client{Transport: transport}}
+}
+
+func TestTrackRecoversTransientFailure(t *testing.T) {
+	stock, err := os.ReadFile("testdata/in-stock.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name       string
+		status     int
+		retryAfter string
+		err        error
+		elapsed    time.Duration
+	}{
+		{"unavailable", 503, "", nil, 3 * time.Second},
+		{"HTTP date", 503, "date", nil, 9 * time.Second},
+		{"malformed header", 429, "unknown", nil, 3 * time.Second},
+		{"timeout", 0, "", os.ErrDeadlineExceeded, 3 * time.Second},
+		{"connection dropped", 0, "", io.ErrUnexpectedEOF, 3 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				attempts := 0
+				tr := lookupTracker([]string{"00026"}, func(r *http.Request) (*http.Response, error) {
+					attempts++
+					if r.FormValue("productSearch") != "00026" {
+						t.Error("missing product code")
+					}
+					if attempts > 1 {
+						return response(200, string(stock)), nil
+					}
+					if tc.err != nil {
+						return nil, tc.err
+					}
+					resp := response(tc.status, "unavailable")
+					header := tc.retryAfter
+					if header == "date" {
+						header = start.Add(tc.elapsed).UTC().Format(http.TimeFormat)
+					}
+					resp.Header.Set("Retry-After", header)
+					return resp, nil
+				})
+				items, err := tr.Track()
+				if err != nil || len(items) != 16 || attempts != 2 || time.Since(start) != tc.elapsed {
+					t.Fatalf("attempts=%d, elapsed=%v, items=%d, err=%v", attempts, time.Since(start), len(items), err)
+				}
+			})
+		})
+	}
+}
+
+func TestSharedRateLimit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		var calls atomic.Int32
+		tr := lookupTracker([]string{"A", "B", "C", "D"}, func(r *http.Request) (*http.Response, error) {
+			n := calls.Add(1)
+			if n == 1 {
+				// Let a different worker finish and start the fourth product's initial wait.
+				time.Sleep(250 * time.Millisecond)
+				resp := response(429, "slow down")
+				resp.Header.Set("Retry-After", "5")
+				return resp, nil
+			}
+			if elapsed := time.Since(start); n > 3 && elapsed < 6250*time.Millisecond {
+				t.Errorf("request during shared pause at %v", elapsed)
+			}
+			return response(200, noMatchHTML), nil
+		})
+		if _, err := tr.Track(); err != nil || calls.Load() != 5 {
+			t.Fatalf("calls=%d, err=%v", calls.Load(), err)
+		}
+	})
+}
+
+func TestLookupStops(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		header string
+		cancel bool
+	}{
+		{"permanent error", 404, "", false},
+		{"malformed HTML", 200, "", false},
+		{"beyond lookup deadline", 429, "120", false},
+		{"overflow", 429, "9999999999999999999999", false},
+		{"canceled during pause", 429, "60", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				start := time.Now()
+				if tc.cancel {
+					time.AfterFunc(2*time.Second, cancel)
+				}
+				attempts := 0
+				tr := lookupTracker([]string{"00026"}, func(r *http.Request) (*http.Response, error) {
+					attempts++
+					resp := response(tc.status, "unavailable")
+					resp.Header.Set("Retry-After", tc.header)
+					return resp, nil
+				})
+				items, err := tr.TrackContext(ctx)
+				if err == nil || items != nil || attempts != 1 || time.Since(start) > 2*time.Second {
+					t.Fatalf("attempts=%d, elapsed=%v, items=%v, err=%v", attempts, time.Since(start), items, err)
+				}
+				if tc.cancel && !errors.Is(err, context.Canceled) {
+					t.Fatalf("lost cancellation: %v", err)
+				}
+			})
+		})
+	}
+}
+
+func TestTrackCancelsOtherRequestsOnFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		var calls atomic.Int32
+		tr := lookupTracker([]string{"A", "B", "C", "D"}, func(r *http.Request) (*http.Response, error) {
+			if calls.Add(1) == 3 {
+				return response(403, "forbidden"), nil
+			}
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		})
+		items, err := tr.Track()
+		if items != nil || err == nil || !strings.Contains(err.Error(), "403") || calls.Load() != 3 || time.Since(start) != time.Second {
+			t.Fatalf("calls=%d, elapsed=%v, items=%v, err=%v", calls.Load(), time.Since(start), items, err)
+		}
+	})
+}
+
+func TestTrackRejectsPartialRefresh(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		attempts := 0
+		tr := lookupTracker([]string{"00026", "failed"}, func(r *http.Request) (*http.Response, error) {
+			if err := r.ParseForm(); err != nil {
+				return nil, err
+			}
+			if r.Form.Get("productSearch") == "failed" {
+				attempts++
+				return response(503, "unavailable"), nil
+			}
+			data, err := os.ReadFile("testdata/in-stock.html")
+			if err != nil {
+				return nil, err
+			}
+			return response(200, string(data)), nil
+		})
+		items, err := tr.Track()
+		if err == nil || items != nil || !strings.Contains(err.Error(), "incomplete refresh: product failed:") {
+			t.Fatalf("partial refresh accepted: items=%v err=%v", items, err)
+		}
+		if attempts != 3 || time.Since(start) != 7*time.Second {
+			t.Fatalf("attempts=%d, elapsed=%v", attempts, time.Since(start))
+		}
+	})
 }
 
 func TestParseVerifiedResponses(t *testing.T) {

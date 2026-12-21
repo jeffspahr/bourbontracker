@@ -2,6 +2,9 @@ package alerts
 
 import (
 	"bytes"
+	"log"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +12,43 @@ import (
 
 	"github.com/jeffspahr/bourbontracker/pkg/tracker"
 )
+
+func TestDeliveryFailureLogsOnlyBatchTotals(t *testing.T) {
+	t.Setenv("MAILGUN_DOMAIN", "example.org")
+	t.Setenv("MAILGUN_API_KEY", "unused")
+	m, err := NewMailer("", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Exercise the real client against a local fake. Neither a provider
+	// response nor an individual subscriber should appear in public CI.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.FormValue("to") == "first@example.org" {
+			w.Write([]byte(`{"id":"private-message-id","message":"Queued"}`))
+			return
+		}
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte(`{"message":"private-provider-detail"}`))
+	}))
+	defer server.Close()
+	m.mg.SetAPIBase(server.URL + "/v3")
+	var output bytes.Buffer
+	defer log.SetOutput(log.Writer())
+	log.SetOutput(&output)
+	subs := []Subscriber{
+		{Enabled: true, ID: "private-first", Email: "first@example.org"},
+		{Enabled: true, ID: "private-second", Email: "second@example.org"},
+	}
+	items := map[string][]AlertItem{"private-first": {{}}, "private-second": {{}}}
+	err = m.SendAlertBatch(subs, items)
+	if err == nil || !strings.Contains(output.String(), "sent=1 failed=1") {
+		t.Fatalf("expected a partial failure and batch totals, got %v, %s", err, output.String())
+	}
+	if strings.Contains(output.String()+err.Error(), "private-") || strings.Contains(output.String(), "@example.org") {
+		t.Error("delivery exposed individual subscriber or provider data")
+	}
+}
 
 func TestRegionalIdentity(t *testing.T) {
 	va := tracker.InventoryItem{State: "VA", StoreID: "1", ProductID: "42", Quantity: 4}
