@@ -4,7 +4,8 @@ set -euo pipefail
 shopt -s nullglob
 
 snapshots=(snapshots/inventory-*)
-if [[ ${#snapshots[@]} -gt 1 || ( ${#snapshots[@]} -eq 1 && ! ${snapshots[0]} =~ ^snapshots/inventory-[0-9]+$ ) ]]; then
+if [[ ${#snapshots[@]} -gt 1 ||
+      ( ${#snapshots[@]} -eq 1 && ! ${snapshots[0]} =~ ^snapshots/inventory-[0-9]+$ ) ]]; then
   echo "::error::Expected at most one previous inventory snapshot."
   exit 1
 fi
@@ -42,24 +43,31 @@ valid_catalog() {
 
 valid_catalog nc-products.json || { echo "::error::Invalid bundled NC catalog."; exit 1; }
 if [[ -f nc-catalog.json.previous ]]; then
-  valid_catalog nc-catalog.json.previous || { echo "::error::Invalid previous NC catalog."; exit 1; }
+  # A previous merge includes at least the bundled catalog. A partial but
+  # well-formed file must not silently replace it and discard tracked codes.
+  if ! valid_catalog nc-catalog.json.previous ||
+     ! jq -e --slurpfile seed nc-products.json 'length >= ($seed[0] | length)' nc-catalog.json.previous >/dev/null; then
+    echo "::error::Invalid or incomplete previous NC catalog."
+    exit 1
+  fi
   layers+=(nc-catalog.json.previous)
 fi
 
 # Compare report size to the fixed seed, never to the growing union.
-fresh=false
+known=$(jq -s 'add | unique_by(.nc_code) | length' "${layers[@]}")
 if [[ -f nc-report.json ]] && valid_catalog nc-report.json &&
    jq -e --slurpfile seed nc-products.json 'length >= ($seed[0] | length) * 0.8' nc-report.json >/dev/null; then
   layers+=(nc-report.json)
-  fresh=true
 else
   echo "::warning::NC warehouse report unavailable or incomplete. Reusing known NC codes."
 fi
 jq -cs 'map(INDEX(.nc_code)) | add | [.[]] | sort_by(.nc_code)' "${layers[@]}" > nc-active.json
 valid_catalog nc-active.json || { echo "::error::Invalid merged NC catalog."; exit 1; }
 
-# Only a successfully expanded catalog should end the first-run alert guard.
-if [[ -f nc-catalog.json.previous || $fresh == true ]]; then
+# A valid report can change metadata without expanding coverage. Keep the
+# first-scan alert guard until a report actually adds a previously unseen code.
+count=$(jq length nc-active.json)
+if [[ -f nc-catalog.json.previous || $count -gt $known ]]; then
   cp nc-active.json nc-catalog.json
 fi
-echo "Checking $(jq length nc-active.json) NC products."
+echo "Checking $count NC products ($((count - known)) new codes)."

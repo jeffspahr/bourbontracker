@@ -49,6 +49,7 @@ jobs:
         timeout-minutes: 60
 
       - name: Checkout subscriptions config
+        if: github.ref == 'refs/heads/main'
         uses: actions/checkout@v7
         with:
           repository: jeffspahr/bourbontracker-subscriptions
@@ -57,7 +58,7 @@ jobs:
         continue-on-error: true
 
       - name: Send allocation alerts
-        if: success()
+        if: success() && github.ref == 'refs/heads/main'
         run: |
           # Only send alerts if we have previous inventory to compare
           if [ -f inventory-va.json.previous ] || [ -f inventory-nc.json.previous ]; then

@@ -37,8 +37,14 @@ cmp inventory-va.json.previous snapshots/inventory-42/inventory-va.json
 [[ ! -e nc-catalog.json && ! -e nc-catalog.json.previous ]]
 jq -e 'map(.nc_code) == ["00001","00002","00003"]' nc-active.json >/dev/null
 
-start_run expansion
+start_run unchanged
 cp -R ../legacy/snapshots .
+cp nc-products.json nc-report.json
+prepare
+[[ ! -e nc-catalog.json ]] || { echo 'A report without new codes consumed the initial baseline'; exit 1; }
+
+start_run expansion
+cp -R ../unchanged/snapshots .
 cat > nc-report.json <<'JSON'
 [
   {"nc_code":"00004","brand_name":"New","listing_type":"Barrel","total_available":0},
@@ -96,7 +102,8 @@ fi
 
 start_run corrupt
 cp -R ../later/snapshots .
-for invalid in 'null' '[]' '[{}]' '[{"nc_code":"00001"},{"nc_code":"00001"}]'; do
+for invalid in 'null' '[]' '[{}]' '[{"nc_code":"00001"},{"nc_code":"00001"}]' \
+    '[{"nc_code":"00001","brand_name":"Partial","listing_type":"Listed"}]'; do
   echo "$invalid" > snapshots/inventory-43/nc-catalog.json
   if prepare >log 2>&1; then
     echo "Accepted damaged previous catalog $invalid"
