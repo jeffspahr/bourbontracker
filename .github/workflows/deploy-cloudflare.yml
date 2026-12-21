@@ -11,6 +11,10 @@ on:
       - 'logo-icon.svg'
       - '.github/workflows/deploy-cloudflare.yml'
 
+permissions:
+  contents: read
+  actions: read
+
 jobs:
   build-and-deploy:
     if: github.ref == 'refs/heads/main'
