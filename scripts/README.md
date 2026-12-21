@@ -43,10 +43,11 @@ Run ./scripts/update-wake-geocoding.sh to update store coordinates
 
 - Python 3
 - jq (for JSON processing)
+- gofmt (included with Go)
 
 ## Geocoding Notes
 
 - Uses OpenStreetMap Nominatim API (free, no API key needed)
 - Rate limit: 1 second between requests
-- Caches existing coordinates to speed up updates
+- Preserves known coordinates even if the sampled products are sold out at those stores
 - Manual fallback for addresses that fail to geocode

@@ -18,9 +18,9 @@ fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(dirname "$SCRIPT_DIR")"
-TEMP_DIR="$ROOT_DIR/.geocoding-temp"
-
-mkdir -p "$TEMP_DIR"
+cd "$ROOT_DIR"
+TEMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TEMP_DIR"' EXIT
 
 echo "📥 Step 1: Scraping current Wake County addresses..."
 python3 "$SCRIPT_DIR/scrape-wake-addresses.py" > "$TEMP_DIR/current-addresses.json"
@@ -34,7 +34,9 @@ python3 "$SCRIPT_DIR/geocode-wake-stores.py" "$TEMP_DIR/current-addresses.json" 
 echo ""
 
 echo "📝 Step 3: Generating Go code..."
-python3 "$SCRIPT_DIR/generate-stores-go.py" "$TEMP_DIR/geocoded.json" "$ROOT_DIR/pkg/nc/wake/stores.go"
+python3 "$SCRIPT_DIR/generate-stores-go.py" "$TEMP_DIR/geocoded.json" "$TEMP_DIR/stores.go"
+gofmt -w "$TEMP_DIR/stores.go"
+cp "$TEMP_DIR/stores.go" "$ROOT_DIR/pkg/nc/wake/stores.go"
 echo ""
 
 echo "🔍 Step 4: Checking for changes..."
@@ -45,11 +47,8 @@ else
     git diff --stat pkg/nc/wake/stores.go
     echo ""
     echo "   To see full diff: git diff pkg/nc/wake/stores.go"
-    echo "   To commit: git add pkg/nc/wake/stores.go && git commit -m 'chore(wake): update store coordinates'"
+    echo "   To commit: git add pkg/nc/wake/stores.go && git commit -s -m 'chore(wake): update store coordinates'"
 fi
-
-# Cleanup
-rm -rf "$TEMP_DIR"
 
 echo ""
 echo "✅ Done!"
