@@ -10,6 +10,10 @@ concurrency:
   group: inventory-refresh-${{ github.ref }}
   cancel-in-progress: false
 
+permissions:
+  contents: read
+  actions: read
+
 jobs:
   refresh-inventory:
     runs-on: ubuntu-latest
@@ -49,44 +53,62 @@ jobs:
         timeout-minutes: 60
 
       - name: Checkout subscriptions config
+        id: subscriptions
         if: github.ref == 'refs/heads/main'
         uses: actions/checkout@v7
         with:
           repository: jeffspahr/bourbontracker-subscriptions
-          token: ${{ secrets.SUBSCRIPTIONS_REPO_TOKEN }}
+          ssh-key: ${{ secrets.SUBSCRIPTIONS_DEPLOY_KEY }}
+          token: ${{ secrets.SUBSCRIPTIONS_REPO_TOKEN || github.token }}
+          persist-credentials: false
+          sparse-checkout: subscriptions.json
+          sparse-checkout-cone-mode: false
           path: config
         continue-on-error: true
 
       - name: Send allocation alerts
-        if: success() && github.ref == 'refs/heads/main'
+        id: alerts
+        if: github.ref == 'refs/heads/main' && steps.subscriptions.outcome == 'success'
         run: |
-          # Only send alerts if we have previous inventory to compare
-          if [ -f inventory-va.json.previous ] || [ -f inventory-nc.json.previous ]; then
-            if [ -f config/subscriptions.json ]; then
-              baseline=()
-              if [[ -f nc-catalog.json && ! -f nc-catalog.json.previous ]]; then
-                echo "Establishing a baseline for previously untracked NC products"
-                baseline=(-baseline-nc-products nc-products.json)
-              fi
-              echo "Detecting changes and sending alerts..."
-              go run ./cmd/alerter \
-                "${baseline[@]}" \
-                -previous-va inventory-va.json.previous \
-                -previous-nc inventory-nc.json.previous \
-                -current-va inventory-va.json \
-                -current-nc inventory-nc.json \
-                -subscriptions config/subscriptions.json
-            else
-              echo "No subscriptions config found - skipping alerts"
-            fi
-          else
-            echo "No previous inventory found - skipping alerts on first run"
+          if [[ ! -s config/subscriptions.json ]]; then
+            echo "::error::Missing or empty subscriptions.json"
+            exit 1
           fi
+          if [[ ! -f inventory-va.json.previous && ! -f inventory-nc.json.previous ]]; then
+            echo "No previous inventory found - skipping alerts on first run"
+            exit 0
+          fi
+          baseline=()
+          if [[ -f nc-catalog.json && ! -f nc-catalog.json.previous ]]; then
+            echo "Establishing a baseline for previously untracked NC products"
+            baseline=(-baseline-nc-products nc-products.json)
+          fi
+          go run ./cmd/alerter \
+            "${baseline[@]}" \
+            -previous-va inventory-va.json.previous \
+            -previous-nc inventory-nc.json.previous \
+            -current-va inventory-va.json \
+            -current-nc inventory-nc.json \
+            -subscriptions config/subscriptions.json
         env:
           MAILGUN_DOMAIN: ${{ secrets.MAILGUN_DOMAIN }}
           MAILGUN_API_KEY: ${{ secrets.MAILGUN_API_KEY }}
         continue-on-error: true
         timeout-minutes: 5
+
+      - name: Report incomplete alerts
+        if: >-
+          !cancelled() && github.ref == 'refs/heads/main' &&
+          (steps.subscriptions.outcome == 'failure' || steps.alerts.outcome == 'failure')
+        run: |
+          if [[ "${{ steps.subscriptions.outcome }}" == failure ]]; then
+            message="Subscription checkout failed. Check read access to the private repository."
+          else
+            message="Alert processing was incomplete. Check the delivery log before retrying to avoid duplicate emails."
+          fi
+          echo "::warning title=Subscriber alerts::$message"
+          echo "### Subscriber alerts" >> "$GITHUB_STEP_SUMMARY"
+          echo "$message Inventory publication will continue." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload inventory artifacts
         uses: actions/upload-artifact@v7

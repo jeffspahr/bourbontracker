@@ -163,7 +163,7 @@ go run ./cmd/alerter -dry-run -subscriptions test/subscriptions.test.json \
   -previous-nc test/old-inventory-nc.json -current-nc test/new-inventory-nc.json
 ```
 
-The dry run previews two matching subscriptions without contacting Mailgun.
+The dry run previews two matching subscriptions without contacting Mailgun. Keep real previews and validation details private. Normal delivery logs aggregate results. If a requested comparison fails, the alerter processes the usable region and exits with an error so the workflow can flag incomplete alerts. See [deployment and recovery](cloudflare/DEPLOYMENT.md) for private checkout and delivery settings.
 
 ## Offline regression tests
 

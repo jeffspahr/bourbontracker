@@ -1,13 +1,47 @@
 package main
 
 import (
+	"bytes"
+	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/jeffspahr/bourbontracker/pkg/alerts"
 	"github.com/jeffspahr/bourbontracker/pkg/tracker"
 )
+
+func TestNotifyReportsProblemsWithoutIdentifyingSubscribers(t *testing.T) {
+	// With no mail credentials a matched subscription fails before any network call.
+	t.Setenv("MAILGUN_DOMAIN", "")
+	t.Setenv("MAILGUN_API_KEY", "")
+	var output bytes.Buffer
+	defer log.SetOutput(log.Writer())
+	log.SetOutput(&output)
+	path := filepath.Join(t.TempDir(), "subscriptions.json")
+	changes := &alerts.ComparisonResult{NewItems: []tracker.InventoryItem{{State: "NC", Quantity: 1}}}
+	for _, tc := range []struct {
+		config string
+		want   string
+	}{
+		{`{"version":"1","subscribers":[{"id":"sensitive-id","enabled":true,"email":"invalid"}]}`, "validate-subscriptions"},
+		{`{"version":"1","subscribers":[{"id":"sensitive-id","enabled":true,"email":"sensitive-address@example.org"}]}`, "MAILGUN_DOMAIN"},
+		{`{"version":"1","mailgun":{"enabled":false}}`, ""},
+	} {
+		output.Reset()
+		if err := os.WriteFile(path, []byte(tc.config), 0600); err != nil {
+			t.Fatal(err)
+		}
+		err := notify(changes, path, false)
+		if (err == nil) != (tc.want == "") || (err != nil && !strings.Contains(err.Error(), tc.want)) {
+			t.Fatalf("expected %q, got %v", tc.want, err)
+		}
+		if strings.Contains(output.String(), "sensitive-") || (err != nil && strings.Contains(err.Error(), "sensitive-")) {
+			t.Error("subscriber information in delivery output")
+		}
+	}
+}
 
 func TestRegionalBaseline(t *testing.T) {
 	baseline := filepath.Join(t.TempDir(), "previous.json")

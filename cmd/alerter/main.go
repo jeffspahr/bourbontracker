@@ -1,10 +1,10 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"log"
-	"os"
 	"slices"
 
 	"github.com/jeffspahr/bourbontracker/pkg/alerts"
@@ -37,6 +37,10 @@ func main() {
 
 	previousVA, currentVA := regionPair("VA", *previousVAFile, *currentVAFile)
 	previousNC, currentNC := regionPair("NC", *previousNCFile, *currentNCFile)
+	// A valid sold-out region is an empty array. Only nil indicates a
+	// requested comparison could not be made.
+	incomplete := (*previousVAFile != "" && previousVA == nil) ||
+		(*previousNCFile != "" && previousNC == nil)
 	previous := append(previousVA, previousNC...)
 	current := append(currentVA, currentNC...)
 
@@ -44,62 +48,65 @@ func main() {
 	changes := alerts.DetectChanges(previous, current)
 	if err := baselineNewNCProducts(changes, previousNC, *ncBaseline); err != nil {
 		log.Printf("Skipping NC arrivals, catalog unavailable: %v", err)
+		incomplete = true
 	}
 
 	log.Printf("Detected %d new items, %d removed items, %d quantity changes",
 		len(changes.NewItems), len(changes.RemovedItems), len(changes.QuantityChanges))
 
-	if len(changes.NewItems) == 0 && len(changes.QuantityChanges) == 0 {
-		log.Println("No new items or quantity changes detected - no alerts to send")
-		return
+	if err := notify(changes, *subscriptionsFile, *dryRun); err != nil {
+		log.Fatal(err)
 	}
+	if incomplete {
+		log.Fatal("One or more alert comparisons were skipped")
+	}
+}
 
-	// Load subscriptions config
-	if *subscriptionsFile == "" {
+func notify(changes *alerts.ComparisonResult, subscriptions string, preview bool) error {
+	if subscriptions == "" {
 		log.Println("No subscriptions file specified (-subscriptions flag)")
 		log.Println("Use -subscriptions to enable multi-user alerts")
-		return
+		return nil
 	}
 
-	config, err := alerts.LoadConfig(*subscriptionsFile)
+	config, err := alerts.LoadConfig(subscriptions)
 	if err != nil {
-		log.Fatalf("Failed to load subscriptions config: %v", err)
+		// Validation errors can contain private subscriber data.
+		return errors.New("could not load subscriptions. Run scripts/validate-subscriptions.sh privately for details")
 	}
 
-	if !config.Mailgun.Enabled && !*dryRun {
+	if !config.Mailgun.Enabled && !preview {
 		log.Println("Mail delivery disabled in subscriptions config")
-		return
+		return nil
+	}
+	if len(changes.NewItems) == 0 && len(changes.QuantityChanges) == 0 {
+		log.Println("No new items or quantity changes detected - no alerts to send")
+		return nil
 	}
 	subscribers := alerts.GetEnabledSubscribers(config)
 	log.Printf("Loaded %d enabled subscriber(s)", len(subscribers))
 
 	if len(subscribers) == 0 {
 		log.Println("No enabled subscribers - no alerts to send")
-		return
+		return nil
 	}
 
 	// Filter changes for each subscriber based on their preferences
 	itemsPerSubscriber := make(map[string][]alerts.AlertItem)
-	totalMatches := 0
-
 	for _, sub := range subscribers {
 		filtered := changes.ForSubscriber(sub.Preferences)
 		if len(filtered) > 0 {
 			itemsPerSubscriber[sub.ID] = filtered
-			totalMatches += len(filtered)
-			log.Printf("Subscriber %s: %d matching items", sub.ID, len(filtered))
-		} else {
-			log.Printf("Subscriber %s: no matches", sub.ID)
 		}
 	}
 
-	if totalMatches == 0 {
+	if len(itemsPerSubscriber) == 0 {
 		log.Println("No items matched any subscriber preferences - no alerts to send")
-		return
+		return nil
 	}
 
 	// Dry run mode: print previews instead of sending
-	if *dryRun {
+	if preview {
 		log.Println("\n=== DRY RUN MODE - Email Previews ===")
 		for _, sub := range subscribers {
 			items, ok := itemsPerSubscriber[sub.ID]
@@ -118,22 +125,15 @@ func main() {
 				fmt.Printf("  - %s (%s, %d bottles, %s)\n", item.ProductName, item.StoreID, item.Quantity, change)
 			}
 		}
-		return
+		return nil
 	}
 
 	// Create mailer
 	mailer, err := alerts.NewMailer(config.Mailgun.FromEmail, config.Mailgun.FromName)
 	if err != nil {
-		log.Fatalf("Failed to initialize mailer: %v", err)
+		return fmt.Errorf("failed to initialize mailer: %w", err)
 	}
-
-	// Send alerts
-	if err := mailer.SendAlertBatch(subscribers, itemsPerSubscriber); err != nil {
-		log.Printf("Warning: Some emails failed to send: %v", err)
-		os.Exit(1)
-	}
-
-	log.Println("Alert batch complete")
+	return mailer.SendAlertBatch(subscribers, itemsPerSubscriber)
 }
 
 // A first observation of a newly tracked code says nothing about when it
