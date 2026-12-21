@@ -28,9 +28,11 @@ jobs:
         with:
           go-version: '1.25'
       - run: go test -race ./...
+      - run: node --test test/ui-regression.test.cjs
+      - run: python3 test/geocoding_test.py
 
-  # This workflow contains a single job called "build"
   build:
+    needs: unit-tests
     # The type of runner that the job will run on
     runs-on: ubuntu-latest
 
@@ -74,6 +76,7 @@ jobs:
             type=sha,enable={{is_default_branch}}
 
       - name: Build and push Docker images
+        id: docker_build
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -140,6 +143,9 @@ jobs:
           echo "Verifying products.json exists..."
           docker run --rm --platform=${{ matrix.platform }} --entrypoint test $IMAGE_TAG -f /root/products.json
 
+          echo "Verifying NC products exist..."
+          docker run --rm --platform=${{ matrix.platform }} --entrypoint test $IMAGE_TAG -s /root/nc-products.json
+
           echo "Verifying stores file exists..."
           docker run --rm --platform=${{ matrix.platform }} --entrypoint test $IMAGE_TAG -f /root/stores
 
@@ -149,10 +155,9 @@ jobs:
           echo "Verifying tracker is executable..."
 
           # Test that the tracker binary runs (without fetching inventory)
-          # This is a lightweight test - full tracker runs happen in deploy-cloudflare.yml
-          docker run --rm --platform=${{ matrix.platform }} --entrypoint /root/tracker $IMAGE_TAG --help 2>&1 | head -5 || true
+          docker run --rm --platform=${{ matrix.platform }} --entrypoint /root/tracker $IMAGE_TAG --help
 
-          echo "✓ Tracker binary is executable (full inventory run happens in Cloudflare deployment)"
+          echo "✓ Tracker binary is executable"
 
       - name: Validate OCI labels
         run: |
