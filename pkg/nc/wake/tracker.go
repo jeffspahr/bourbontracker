@@ -1,16 +1,21 @@
 package wake
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"github.com/PuerkitoBio/goquery"
@@ -115,127 +120,178 @@ func (t *Tracker) StoreCount() int {
 	return len(storeCoordinates)
 }
 
-// Track queries Wake County inventory and returns items
+// Track queries Wake County inventory and returns items.
 func (t *Tracker) Track() ([]tracker.InventoryItem, error) {
+	return t.TrackContext(context.Background())
+}
+
+// TrackContext cancels outstanding searches as soon as a complete snapshot is impossible.
+func (t *Tracker) TrackContext(ctx context.Context) ([]tracker.InventoryItem, error) {
 	for code := range t.productsToTrack {
 		if _, ok := t.products[code]; !ok {
 			return nil, fmt.Errorf("unknown selected product %q", code)
 		}
 	}
-	type result struct {
-		items []tracker.InventoryItem
-		err   error
-	}
-
-	// Count how many products we'll actually search
-	productsToSearch := 0
-	for ncCode := range t.products {
-		if t.productsToTrack == nil || t.productsToTrack[ncCode] {
-			productsToSearch++
+	codes := make(chan string, len(t.products))
+	for code := range t.products {
+		if t.productsToTrack == nil || t.productsToTrack[code] {
+			codes <- code
 		}
 	}
-
-	if productsToSearch == 0 {
-		fmt.Fprintf(log.Writer(), "  No products need updating (all data is fresh)\n")
+	close(codes)
+	count := len(codes)
+	if count == 0 {
+		log.Print("No products need updating (all data is fresh)")
 		return []tracker.InventoryItem{}, nil
 	}
 
-	fmt.Fprintf(log.Writer(), "  Searching %d/%d products\n", productsToSearch, len(t.products))
-
-	// Create buffered channel for results
-	results := make(chan result, productsToSearch)
-
-	// Limit concurrent requests to avoid overwhelming the server and prevent 429 errors
+	log.Printf("Searching %d/%d products", count, len(t.products))
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	var pause requestPause
+	var workers sync.WaitGroup
+	var mu sync.Mutex
+	var inventory []tracker.InventoryItem
 	const maxConcurrent = 3
-	semaphore := make(chan struct{}, maxConcurrent)
-
-	// Search by NC Code for each product concurrently
-	for ncCode, product := range t.products {
-		// Skip if we have a specific product list and this product isn't in it
-		if t.productsToTrack != nil && !t.productsToTrack[ncCode] {
-			continue
-		}
-
-		ncCode := ncCode // capture for goroutine
-		product := product
-
-		semaphore <- struct{}{} // acquire semaphore
-
-		go func() {
-			defer func() { <-semaphore }() // release semaphore
-
-			// Rate limiting: 1 second delay per request to avoid 429 errors
-			time.Sleep(1000 * time.Millisecond)
-
-			items, err := t.searchProduct(ncCode, product)
-			if err != nil {
-				fmt.Fprintf(log.Writer(), "  ERROR searching %s: %v\n", ncCode, err)
-			} else if len(items) > 0 {
-				fmt.Fprintf(log.Writer(), "  Found %d items for %s (%s)\n", len(items), ncCode, product.BrandName)
+	for range min(maxConcurrent, count) {
+		workers.Go(func() {
+			for code := range codes {
+				items, err := t.searchProduct(ctx, &pause, code)
+				if err != nil {
+					cancel(fmt.Errorf("incomplete refresh: product %s: %w", code, err))
+					return
+				}
+				if len(items) > 0 {
+					log.Printf("Found %d items for %s (%s)", len(items), code, t.products[code].BrandName)
+					mu.Lock()
+					inventory = append(inventory, items...)
+					mu.Unlock()
+				}
 			}
-
-			if err != nil {
-				err = fmt.Errorf("product %s: %w", ncCode, err)
-			}
-			results <- result{items: items, err: err}
-		}()
+		})
 	}
-
-	// Collect results
-	var allItems []tracker.InventoryItem
-	var firstErr error
-	failed := 0
-	for i := 0; i < productsToSearch; i++ {
-		res := <-results
-		if res.err == nil {
-			allItems = append(allItems, res.items...)
-		} else {
-			failed++
-			if firstErr == nil {
-				firstErr = res.err
-			}
-		}
+	workers.Wait()
+	if err := context.Cause(ctx); err != nil {
+		return nil, err
 	}
-	if failed > 0 {
-		return nil, fmt.Errorf("incomplete refresh: %d of %d products failed: %w", failed, productsToSearch, firstErr)
-	}
-
-	return allItems, nil
+	return inventory, nil
 }
 
-// searchProduct searches for a specific product by NC Code and parses results
-func (t *Tracker) searchProduct(ncCode string, product NCProduct) ([]tracker.InventoryItem, error) {
-	// Try searching by NC Code first
-	formData := url.Values{}
-	formData.Set("productSearch", ncCode)
+// A rate limit applies to the whole scan. Workers recheck after waking because
+// another response might have extended the pause while they were waiting.
+type requestPause struct {
+	mu    sync.Mutex
+	until time.Time
+}
 
-	req, err := http.NewRequest("POST", "https://wakeabc.com/search-results", strings.NewReader(formData.Encode()))
+func (p *requestPause) extend(delay time.Duration) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if until := time.Now().Add(delay); until.After(p.until) {
+		p.until = until
+	}
+}
+
+func (p *requestPause) wait(ctx context.Context, delay time.Duration) error {
+	next := time.Now().Add(delay)
+	for {
+		p.mu.Lock()
+		if p.until.After(next) {
+			next = p.until
+		}
+		p.mu.Unlock()
+		if deadline, ok := ctx.Deadline(); ok && !next.Before(deadline) {
+			return fmt.Errorf("retry delay exceeds lookup deadline")
+		}
+		wait := time.Until(next)
+		if wait <= 0 {
+			return ctx.Err()
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
+	}
+}
+
+func retryAfter(header string) time.Duration {
+	header = strings.TrimSpace(header)
+	// ParseUint saturates at the 32-bit limit, well beyond the lookup deadline.
+	if seconds, err := strconv.ParseUint(header, 10, 32); err == nil || errors.Is(err, strconv.ErrRange) {
+		return time.Duration(seconds) * time.Second
+	}
+	if date, err := http.ParseTime(header); err == nil {
+		return time.Until(date)
+	}
+	return 0
+}
+
+func transientNetworkError(err error) bool {
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout() ||
+		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE)
+}
+
+// This POST only reads stock. Rebuild the form for each attempt and never retry
+// a 200 response whose HTML fails the inventory checks.
+func (t *Tracker) searchProduct(ctx context.Context, pause *requestPause, code string) ([]tracker.InventoryItem, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+
+	const maxAttempts = 3
+	delay := time.Second
+	for attempt := 1; ; attempt++ {
+		if err := pause.wait(ctx, delay); err != nil {
+			return nil, err
+		}
+		resp, err := t.requestProduct(ctx, code)
+		if err == nil && resp.StatusCode == http.StatusOK {
+			var body []byte
+			body, err = io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if err == nil {
+				return t.parseSearchResults(code, t.products[code], string(body))
+			}
+		}
+		delay *= 2
+		if err != nil {
+			if ctx.Err() != nil || !transientNetworkError(err) {
+				return nil, err
+			}
+		} else {
+			resp.Body.Close()
+			err = fmt.Errorf("unexpected status code: %d", resp.StatusCode)
+			switch resp.StatusCode {
+			case http.StatusRequestTimeout, http.StatusTooManyRequests, http.StatusInternalServerError,
+				http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+				serverDelay := retryAfter(resp.Header.Get("Retry-After"))
+				if resp.StatusCode == http.StatusTooManyRequests || serverDelay > 0 {
+					pause.extend(max(delay, serverDelay))
+				}
+			default:
+				return nil, err
+			}
+		}
+		if attempt >= maxAttempts {
+			return nil, fmt.Errorf("failed after %d attempts: %w", attempt, err)
+		}
+		log.Printf("Retrying Wake product %s after attempt %d: %v", code, attempt, err)
+	}
+}
+
+func (t *Tracker) requestProduct(ctx context.Context, code string) (*http.Response, error) {
+	form := url.Values{"productSearch": {code}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://wakeabc.com/search-results", strings.NewReader(form.Encode()))
 	if err != nil {
-		return nil, fmt.Errorf("failed to create request: %w", err)
+		return nil, err
 	}
 
-	// Set headers to mimic browser
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36")
 	req.Header.Set("Referer", "https://wakeabc.com/search-our-inventory/")
-
-	resp, err := t.client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("failed to search product: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("unexpected status code: %d", resp.StatusCode)
-	}
-
-	// Read and parse HTML
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read response: %w", err)
-	}
-
-	return t.parseSearchResults(ncCode, product, string(body))
+	return t.client.Do(req)
 }
 
 // parseSearchResults extracts inventory items from HTML

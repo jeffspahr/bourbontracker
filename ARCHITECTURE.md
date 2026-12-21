@@ -90,6 +90,7 @@ type InventoryItem struct {
 - Searches by NC product code and validates the matching PLU in the returned HTML.
 - Resolves addresses using the checked-in coordinates for 27 known Wake County stores. The UI lists stores with missing coordinates without placing a marker at zero latitude and longitude.
 - Reuses positive stock for up to 24 hours for Listed products and one hour for other listings. A new code or changed listing type forces a lookup at the next refresh.
+- Runs up to three lookups concurrently. Each worker waits one second before a new code. Temporary network errors and HTTP 408, 429, 500, 502, 503 and 504 get up to two retries after two and four seconds. A 429 or a longer `Retry-After` pauses all workers. If the requested delay exceeds a lookup's two-minute budget, the refresh stops and preserves the previous snapshot.
 - Replaces old stock on a confirmed sellout or explicit no-match response. Unrecognized responses fail the refresh.
 
 ### Future Counties
