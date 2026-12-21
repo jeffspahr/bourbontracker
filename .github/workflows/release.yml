@@ -19,26 +19,14 @@ jobs:
           fetch-depth: 0
 
       - name: Generate changelog
-        id: changelog
         run: |
-          # Get previous tag
-          PREVIOUS_TAG=$(git tag --sort=-v:refname | grep -v "^${GITHUB_REF_NAME}$" | head -n 1)
-          echo "Previous tag: $PREVIOUS_TAG"
-
-          # Generate changelog
-          if [ -z "$PREVIOUS_TAG" ]; then
-            CHANGELOG=$(git log --pretty=format:"- %s (%h)" --no-merges)
-          else
-            CHANGELOG=$(git log ${PREVIOUS_TAG}..${GITHUB_REF_NAME} --pretty=format:"- %s (%h)" --no-merges)
+          # Backfilled releases must compare against an ancestor of this tag.
+          previous=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude "$GITHUB_REF_NAME" HEAD || true)
+          range=HEAD
+          if [ -n "$previous" ]; then
+            range="$previous..HEAD"
           fi
-
-          # Save to file for GitHub Release
-          echo "$CHANGELOG" > /tmp/changelog.txt
-
-          # Also output for step reference
-          echo "changelog<<EOF" >> $GITHUB_OUTPUT
-          echo "$CHANGELOG" >> $GITHUB_OUTPUT
-          echo "EOF" >> $GITHUB_OUTPUT
+          git log "$range" --pretty=format:"- %s (%h)" --no-merges > /tmp/changelog.txt
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
