@@ -10,9 +10,7 @@
 [![Go Version](https://img.shields.io/github/go-mod/go-version/jeffspahr/bourbontracker)](https://github.com/jeffspahr/bourbontracker/blob/main/go.mod)
 [![License](https://img.shields.io/github/license/jeffspahr/bourbontracker)](https://github.com/jeffspahr/bourbontracker/blob/main/LICENSE)
 
-Track rare bourbon and spirits availability across multiple states' ABC stores with real-time inventory monitoring, smart caching, and interactive map visualization.
-
-> **v2.0.0** - Now tracking **48,850+ items** across Virginia ABC and North Carolina with intelligent caching and listing type filters!
+Track rare bourbon and spirits across Virginia ABC and Wake County, North Carolina. [Cask Watch](https://caskwatch.com) uses Cloudflare Access for sign-in. The [hosted site](cloudflare/DEPLOYMENT.md) publishes both regions after successful inventory refreshes.
 
 ## Features
 
@@ -20,9 +18,9 @@ Track rare bourbon and spirits availability across multiple states' ABC stores w
 - 🌎 **Multi-state support** - Virginia ABC and North Carolina Wake County
 - 🧠 **Smart caching** - Reuses recent Wake County inventory between scans
 - 🏷️ **Listing type filters** - Filter NC products by Limited, Allocation, Listed, Barrel, Christmas
-- 📊 **Comprehensive tracking** - 48,850+ items including rare allocations (Pappy, Blanton's, Buffalo Trace, etc.)
-- ⚡ **Optimized performance** - Conservative rate limiting prevents 429 errors
-- 🔒 **Secure** - API keys stored in gitignored config files
+- 📊 **Product coverage** - A curated Virginia list and an automatically updated NC catalog
+- ⚡ **Rate limiting** - Spaced requests reduce throttling during inventory scans
+- 🔒 **Maps configuration** - Local keys stay in ignored `config.js`. The hosted map uses a browser key that must be restricted to the intended sites and API.
 - 🐳 **Containerized** - Docker image with multi-arch support (amd64/arm64)
 - 🔧 **Modular architecture** - Easy to add new states/counties
 
@@ -130,19 +128,16 @@ python3 -B dict2json.py > products.json.tmp && mv products.json.tmp products.jso
 - **Stores**: 27 known Wake County locations
 - **Method**: HTML parsing via web scraping at `wakeabc.com`
 - **Product Search**: NC Codes from state warehouse (e.g., `18366` for Buffalo Trace)
-- **Products Tracked**: All 3,167 products from NC ABC warehouse catalog
+- **Products tracked** — Local runs start with 3,167 bundled codes. The scheduled workflow adds NC warehouse codes and retains known products still on store shelves. To use the expanded catalog locally, download `nc-catalog.json` from the latest successful refresh artifact and run `./tracker -va=false -wake -nc-products nc-catalog.json`.
 - **Listing Types**: Limited, Allocation, Listed, Barrel, Christmas
 - **Coordinates**: Yes (geocoded latitude/longitude for known addresses)
 - **Smart Caching**:
-  - "Listed" products: Update every 24 hours
-  - Limited/Allocation/Barrel/Christmas: Update hourly
-  - Failed or incomplete checks stop the refresh before publishing new stock.
+  - Positive stock is reusable for 24 hours for Listed products and one hour for other categories. New codes and listing changes trigger a lookup at the next scan.
+  - A failed warehouse report leaves known products eligible for scanning. Failed store checks stop the refresh before publication.
 
-### Performance Stats
-- **Total Items**: 48,850+ tracked across both states
-- **Fresh Deployment**: ~36 minutes (full scan of all products)
-- **Scheduled Runs**: ~3-5 minutes (with smart caching)
-- **Rate Limiting**: Conservative (3 concurrent, 1 second delay) to prevent 429 errors
+### Scheduled coverage
+
+[Refresh Inventory](.github/workflows/inventory-refresh.yml) runs every six hours and supports manual runs. On the first successful NC catalog expansion, stock for newly tracked codes establishes a baseline. Later arrivals and quantity increases follow subscriber preferences. The tracker limits Wake requests to three concurrent lookups with a one-second delay per lookup.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for details on adding new states/counties.
 
@@ -176,6 +171,9 @@ The dry run previews two matching subscriptions without contacting Mailgun.
 go test -race ./...
 node --test test/ui-regression.test.cjs
 python3 test/geocoding_test.py
+python3 -B dict2json.py | diff -u products.json -
+bash test/prepare-inventory.sh
+bash test/stage-inventory.sh
 ```
 
 # Architecture in Kubernetes

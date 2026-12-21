@@ -1,134 +1,45 @@
-# Cloudflare Deployment Guide
+# Deploy Cask Watch to Cloudflare Pages
 
-Deploy Cask Watch to Cloudflare Pages with Google OAuth authentication using Cloudflare Access.
+[Cask Watch](https://caskwatch.com) runs on the Cloudflare Pages project `cask-watch`. GitHub Actions publishes the production branch `main`. Cloudflare Access covers the homepage and both regional inventory files.
 
-### Prerequisites
+## Choose a workflow
 
-- Cloudflare account (Free tier works)
-- Domain managed by Cloudflare
-- Google OAuth credentials
+| Goal | Action on `main` | What happens |
+| --- | --- | --- |
+| Update stock and the NC catalog | Run [Refresh Inventory](../.github/workflows/inventory-refresh.yml) or wait for its six-hour schedule | Checks stores, can send subscriber alerts, and triggers a deployment on success |
+| Republish the latest successful inventory | Run [Deploy to Cloudflare Pages](../.github/workflows/deploy-cloudflare.yml) | Publishes the current frontend with the latest successful snapshot. No store queries or emails |
+| Ship a frontend change | Merge a change to `index.html`, `favicon.svg`, `logo*.svg`, `social-preview.svg`, the staging script or the deploy workflow | Starts the same deployment automatically |
 
-### Setup Steps
+For a manual run, open **Actions**, select the workflow, choose **Run workflow**, and select **main**. If no successful inventory artifact is available, run **Refresh Inventory** first. A failed or cancelled refresh leaves the deployed site in place. A refresh on a test branch skips subscriptions and delivery and cannot trigger a production deployment.
 
-#### 1. Deploy to Cloudflare Pages
+## How a release is assembled
 
-```bash
-# Install Wrangler CLI
-npm install -g wrangler
+1. **Refresh Inventory** downloads the previous successful `main` snapshot. It combines known NC codes with the [state warehouse report](https://abc2.nc.gov/StoresBoards/Stocks) before checking Wake stores. A missing warehouse listing can still have local stock. An unavailable or incomplete report produces a warning and the tracker continues with known codes.
+2. The tracker writes `inventory-va.json` and `inventory-nc.json`. Alerts require a usable previous snapshot for the region. On the first successful catalog expansion, newly tracked NC products establish a baseline without triggering arrival emails. Existing restocks and quantity increases remain eligible. See [catalog and alert behavior](../ARCHITECTURE.md#deployment-pipeline).
+3. The refresh saves both files in one `inventory-<run number>` artifact for seven days. After the first expansion, the artifact also carries `nc-catalog.json` for the next scan.
+4. **Deploy to Cloudflare Pages** serializes production deployments. After entering the queue, it checks out current `main` and downloads the latest successful `main` snapshot. A refresh-triggered deployment requires a snapshot at least as new as its triggering run.
+5. [The staging script](../scripts/stage-inventory.sh) validates both regional arrays and creates `deploy/`. The workflow adds the HTML with its browser Maps key, favicon, logos and social preview. Wrangler uploads only `deploy/`. Keep the repository root, NC catalog, subscriber configuration, local `config.js` and other working files out of the upload.
 
-# Login to Cloudflare
-wrangler login
+## Configure a new environment
 
-# Deploy
-wrangler pages deploy . --project-name=cask-watch
-```
+- Use [Cloudflare Pages Direct Upload with CI](https://developers.cloudflare.com/pages/how-to/use-direct-upload-with-continuous-integration/). Match the project name, production branch and custom domain to the workflow and site.
+- In the repository's Actions secrets, set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`. Scope the token to the target account with **Cloudflare Pages** edit permission.
+- Set `GOOGLE_MAPS_API_KEY` for Maps JavaScript. This key is visible in the delivered HTML. [Restrict it to the required API and website origins](https://developers.google.com/maps/api-security-best-practices). Local development uses [config.example.js](../config.example.js) instead.
+- For subscriber mail, set `SUBSCRIPTIONS_REPO_TOKEN` for read access to `jeffspahr/bourbontracker-subscriptions`. The refresh expects `subscriptions.json` at its root. Adjust the workflow's checkout repository for a different installation. Set `MAILGUN_DOMAIN` and `MAILGUN_API_KEY` for delivery. See [alert testing](../README.md#alert-preferences-and-testing) for a local dry run.
+- Configure [Google as an identity provider](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/google/) in Cloudflare Zero Trust. Register `https://<team-name>.cloudflareaccess.com/cdn-cgi/access/callback` as the OAuth redirect URI. Keep the OAuth client secret in the provider configuration.
+- Under **Zero Trust → Access controls → Applications**, configure a [self-hosted application](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/) for the entire public hostname. Add an **Allow** policy for the intended users. Check the homepage and both JSON paths when validating the policy.
 
-#### 2. Configure Google OAuth
+## Verify or recover
 
-1. Go to [Google Cloud Console](https://console.cloud.google.com/)
-2. Create a new project (or use existing)
-3. Configure OAuth consent screen:
-   - Go to "APIs & Services" → "OAuth consent screen"
-   - Select "External" user type (unless using Google Workspace)
-   - Fill in required fields (app name, user support email, developer email)
-   - No scopes needed for Cloudflare Access
-4. Create OAuth 2.0 credentials:
-   - Go to "APIs & Services" → "Credentials"
-   - Click "Create Credentials" → "OAuth 2.0 Client ID"
-   - Application type: **Web application**
-   - Name: Cask Watch (or your preference)
-   - Authorized redirect URIs: `https://<your-team-name>.cloudflareaccess.com/cdn-cgi/access/callback`
-     - Replace `<your-team-name>` with your Cloudflare Zero Trust team name
-     - Find your team name at: Cloudflare Dashboard → Zero Trust → Settings → Custom Pages
-5. Click "Create" and save the **Client ID** and **Client Secret**
-
-#### 3. Set Up Cloudflare Access
-
-1. Go to Cloudflare Dashboard → Zero Trust → Access → Applications
-2. Click "Add an application" → "Self-hosted"
-3. Configure:
-   - **Application name**: Cask Watch
-   - **Subdomain**: cask-watch
-   - **Domain**: your-domain.com
-   - **Path**: (leave empty to protect entire site)
-
-4. Add Identity Provider:
-   - Go to Settings → Authentication
-   - Click "Add new" → Google
-   - Enter Client ID and Client Secret from Google
-   - Save
-
-5. Create Access Policy:
-   - **Policy name**: Allowed Users
-   - **Action**: Allow
-   - **Include**: Emails
-   - Add allowed email addresses:
-     ```
-     user1@gmail.com
-     user2@gmail.com
-     admin@yourdomain.com
-     ```
-
-6. Save and deploy
-
-#### 4. Access Your Site
-
-Visit `https://cask-watch.your-domain.com`
-
-Users will be prompted to sign in with Google, and only allowlisted emails can access.
-
-### Cost
-
-- **Free tier**: Up to 50 users
-- **Zero Trust Free**: Includes Cloudflare Access
-- No credit card required
-
----
-
-## Updating Inventory
-
-The tracker generates `inventory.json` locally. To update the hosted version:
-
-### Option A: GitHub Actions (Automated)
-
-Add a workflow to run the tracker and deploy to Cloudflare Pages on schedule.
-
-### Option B: Manual Upload
+Run the catalog and staging checks from the repository root with Bash and jq. They use temporary directories, contact no stores and send no mail.
 
 ```bash
-# Run tracker locally
-./tracker -va -wake
-
-# Deploy updated inventory
-wrangler pages deploy . --project-name=cask-watch
+bash test/prepare-inventory.sh
+bash test/stage-inventory.sh
 ```
 
-### Option C: Cloudflare Workers Cron
-
-Run the tracker as a scheduled Worker (requires Docker or Go build in Workers).
-
----
-
-## Security Notes
-
-- Cloudflare Access is SOC 2 Type II certified
-- OAuth tokens are managed by Cloudflare
-- Email allowlist can be updated anytime via dashboard
-- Supports 2FA if enabled on Google accounts
-- Rate limiting and DDoS protection included
-
-## Troubleshooting
-
-**"Access Denied" after signing in:**
-- Check email is in allowlist
-- Verify email matches Google account exactly
-- Check Access policy is set to "Allow"
-
-**OAuth redirect error:**
-- Verify redirect URI in Google Console matches Cloudflare Access
-- Format: `https://<your-team>.cloudflareaccess.com/cdn-cgi/access/callback`
-
-**Page not loading:**
-- Check Cloudflare Pages build logs
-- Verify `inventory.json` and `index.html` are in deployment
-- Check browser console for errors
+- **Stale stock** — Compare the refresh run number with the deploy log's `Using inventory from snapshots/inventory-…` line. Review warehouse warnings and store lookup failures in the refresh logs. A manual frontend deployment reuses existing stock.
+- **Missing mail** — Review **Checkout subscriptions config** and **Send allocation alerts** in the refresh logs. Either step can fail without blocking inventory publication.
+- **Staging failed** — Check for exactly one snapshot with both regional files. An empty array is a valid sold-out region. Missing files, invalid rows or an older snapshot stop publication. Fix the upstream failure before rerunning the appropriate workflow.
+- **Sign-in or loading failed** — In a signed-out window, check that `/`, `/inventory-va.json` and `/inventory-nc.json` reach Access. After signing in, verify both files return JSON arrays and select each region on the map. If only the map fails, check the Maps key restrictions and use the store list.
+- **Bad production deployment** — [Roll back to a known good production deployment](https://developers.cloudflare.com/pages/configuration/rollbacks/) in Pages. Correct the source or refresh failure before the next automatic deployment supersedes the rollback.
