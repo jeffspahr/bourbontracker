@@ -15,18 +15,18 @@ class AddressParser(HTMLParser):
         self.current_address = ""
 
     def handle_starttag(self, tag, attrs):
+        if tag == "br" and self.in_address_span:
+            self.current_address += " "
         if tag == "span":
             for attr, value in attrs:
-                if attr == "class" and value == "address":
+                if attr == "class" and value and "address" in value.split():
                     self.in_address_span = True
 
     def handle_endtag(self, tag):
         if tag == "span" and self.in_address_span:
             self.in_address_span = False
             if self.current_address:
-                # Clean up address (remove <br/> tags)
-                addr = self.current_address.replace("<br/>", " ").replace("<br>", " ")
-                addr = " ".join(addr.split())  # Normalize whitespace
+                addr = " ".join(self.current_address.split())
                 self.addresses.add(addr)
                 self.current_address = ""
 
@@ -45,7 +45,7 @@ def fetch_addresses(product_name):
     }
 
     req = urllib.request.Request(url, data=data, headers=headers)
-    with urllib.request.urlopen(req) as response:
+    with urllib.request.urlopen(req, timeout=30) as response:
         html = response.read().decode()
         parser = AddressParser()
         parser.feed(html)
@@ -61,6 +61,8 @@ def main():
         all_addresses.update(addresses)
 
     # Convert to sorted list
+    if not all_addresses:
+        raise SystemExit("No store addresses found. Keeping existing coordinates.")
     addresses_list = sorted(all_addresses)
 
     # Output as JSON

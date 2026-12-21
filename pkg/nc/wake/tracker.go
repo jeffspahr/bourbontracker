@@ -52,7 +52,14 @@ func New(productsFile string) (*Tracker, error) {
 	// Create map for quick lookup
 	products := make(map[string]NCProduct)
 	for _, p := range productList {
+		if _, duplicate := products[p.NCCode]; duplicate || strings.TrimSpace(p.NCCode) == "" {
+			return nil, fmt.Errorf("missing or duplicate NC code %q", p.NCCode)
+		}
 		products[p.NCCode] = p
+	}
+
+	if len(products) == 0 {
+		return nil, fmt.Errorf("empty NC product catalog")
 	}
 
 	client := &http.Client{
@@ -91,9 +98,9 @@ func (t *Tracker) ProductCodes() []string {
 	return codes
 }
 
-// StoreCount returns the number of stores (15 Wake County ABC stores)
+// StoreCount returns the number of known Wake County stores.
 func (t *Tracker) StoreCount() int {
-	return 15 // Wake County has 15 ABC store locations
+	return len(storeCoordinates)
 }
 
 // Track queries Wake County inventory and returns items
@@ -256,6 +263,10 @@ func (t *Tracker) parseSearchResults(ncCode string, product NCProduct, html stri
 		if extractPLU(s.Find("small").Text()) != ncCode {
 			return
 		}
+		if matched {
+			parseErr = fmt.Errorf("ambiguous results for product %s", ncCode)
+			return
+		}
 		matched = true
 		// Extract product name
 		productName := strings.TrimSpace(s.Find("h4").Text())
@@ -280,6 +291,7 @@ func (t *Tracker) parseSearchResults(ncCode string, product NCProduct, html stri
 			parseErr = fmt.Errorf("missing inventory or out-of-stock marker for product %s", ncCode)
 			return
 		}
+		seen := make(map[string]bool)
 		stores.Each(func(j int, store *goquery.Selection) {
 			// Extract address
 			addressHTML, _ := store.Find("span.address").Html()
@@ -288,11 +300,12 @@ func (t *Tracker) parseSearchResults(ncCode string, product NCProduct, html stri
 			// Extract quantity
 			quantityText := store.Find("span.quantity").Text()
 			quantityMatch := quantityPattern.FindStringSubmatch(quantityText)
-			if address == "" || len(quantityMatch) != 2 {
+			if address == "" || seen[address] || len(quantityMatch) != 2 {
 				parseErr = fmt.Errorf("invalid store inventory for product %s", ncCode)
 				return
 			}
-			quantity, err := strconv.Atoi(quantityMatch[1])
+			seen[address] = true
+			quantity, err := strconv.Atoi(strings.ReplaceAll(quantityMatch[1], ",", ""))
 			if err != nil {
 				parseErr = fmt.Errorf("invalid quantity for product %s: %w", ncCode, err)
 				return
@@ -350,7 +363,7 @@ func extractPLU(text string) string {
 	return "unknown"
 }
 
-var quantityPattern = regexp.MustCompile(`^\s*(\d+)\s+in stock\s*$`)
+var quantityPattern = regexp.MustCompile(`^\s*(\d+(?:,\d{3})*)\s+in stock\s*$`)
 
 // parseAddress extracts clean address from HTML like "7200 Sandy Fork Rd.<br/>Raleigh, NC 27609"
 func parseAddress(htmlAddress string) string {

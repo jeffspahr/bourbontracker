@@ -5,6 +5,7 @@ LABEL org.opencontainers.image.source="https://github.com/jeffspahr/bourbontrack
 ARG TARGETPLATFORM
 ARG BUILDPLATFORM
 ARG TARGETOS
+ARG TARGETARCH
 ARG GO_LDFLAGS
 ARG GO_TAGS
 
@@ -21,6 +22,6 @@ FROM alpine:3.25.0
 RUN apk --no-cache add ca-certificates
 WORKDIR /root/
 COPY stores .
-COPY products.json .
+COPY products.json nc-products.json ./
 COPY --from=builder /go/src/github.com/jeffspahr/bourbontracker/tracker .
 CMD ["./tracker"]

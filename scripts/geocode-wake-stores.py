@@ -3,6 +3,7 @@
 Geocode Wake County ABC store addresses using Nominatim
 """
 import json
+from pathlib import Path
 import time
 import sys
 import urllib.parse
@@ -24,7 +25,7 @@ def geocode_address(address):
 
     try:
         req = urllib.request.Request(url, headers=headers)
-        with urllib.request.urlopen(req) as response:
+        with urllib.request.urlopen(req, timeout=30) as response:
             data = json.loads(response.read().decode())
             if data:
                 return {
@@ -70,9 +71,10 @@ def main():
         addresses = json.load(f)
 
     # Load existing coordinates to avoid re-geocoding
-    existing = load_existing_coords('pkg/nc/wake/stores.go')
+    existing = load_existing_coords(Path(__file__).resolve().parents[1] / 'pkg/nc/wake/stores.go')
 
-    results = {}
+    # The sampled products may be out of stock at some stores.
+    results = existing.copy()
     new_count = 0
     cached_count = 0
 

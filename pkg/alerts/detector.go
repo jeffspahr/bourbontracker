@@ -7,17 +7,17 @@ import (
 // DetectChanges compares previous and current inventory to find new items,
 // removed items, and quantity changes
 func DetectChanges(previous, current []tracker.InventoryItem) *ComparisonResult {
-	// Build maps keyed by (ProductID + StoreID)
-	prevMap := make(map[string]tracker.InventoryItem)
-	currMap := make(map[string]tracker.InventoryItem)
+	type inventoryKey struct{ state, product, store string }
+	prevMap := make(map[inventoryKey]tracker.InventoryItem)
+	currMap := make(map[inventoryKey]tracker.InventoryItem)
 
 	for _, item := range previous {
-		key := makeInventoryKey(item.ProductID, item.StoreID)
+		key := inventoryKey{item.State, item.ProductID, item.StoreID}
 		prevMap[key] = item
 	}
 
 	for _, item := range current {
-		key := makeInventoryKey(item.ProductID, item.StoreID)
+		key := inventoryKey{item.State, item.ProductID, item.StoreID}
 		currMap[key] = item
 	}
 
@@ -52,9 +52,4 @@ func DetectChanges(previous, current []tracker.InventoryItem) *ComparisonResult 
 	}
 
 	return result
-}
-
-// makeInventoryKey creates a unique key for product-store combinations
-func makeInventoryKey(productID, storeID string) string {
-	return productID + "-" + storeID
 }

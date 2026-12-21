@@ -1,9 +1,9 @@
-Cask Watch Alert: New Allocations Found
+Cask Watch Alert: Inventory Updates
 ========================================
 
 Hi {{.SubscriberID}},
 
-We detected {{.TotalChanges}} new allocation item{{if ne .TotalChanges 1}}s{{end}} matching your preferences:
+We detected {{.TotalChanges}} inventory update{{if ne .TotalChanges 1}}s{{end}} matching your preferences:
 
 {{range .Items}}
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -11,7 +11,7 @@ We detected {{.TotalChanges}} new allocation item{{if ne .TotalChanges 1}}s{{end
 {{.ProductName}}
 
   📍 Store: {{.StoreID}}
-  📊 Quantity: {{.Quantity}} bottle{{if ne .Quantity 1}}s{{end}}
+  📊 Quantity: {{.Quantity}} bottle{{if ne .Quantity 1}}s{{end}} {{if .PreviousQuantity}}(up from {{.PreviousQuantity}}){{else}}(new at this store){{end}}
   {{if .ListingType}}🏷️ Type: {{.ListingType}}{{end}}
   🗺️ Location: {{.State}}{{if .County}} - {{.County}} County{{end}}
 

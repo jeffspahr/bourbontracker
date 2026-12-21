@@ -68,7 +68,7 @@ type InventoryItem struct {
 
 **Features:**
 - Centralized statewide inventory system
-- 390 stores across Virginia
+- 380 stores in the bundled Virginia list
 - Product code-based search
 - Per-store inventory quantities
 - Geographic coordinates for each store
@@ -77,7 +77,7 @@ type InventoryItem struct {
 - HTTP requests with User-Agent headers
 - 250ms rate limiting between requests
 - Exponential backoff for failed requests
-- Skip stores after 5 failed attempts
+- Reject an incomplete refresh after five failed attempts. Skip a retired store only when the API explicitly confirms its ID.
 
 ### Wake County, NC (`pkg/nc/wake`)
 
@@ -87,22 +87,10 @@ type InventoryItem struct {
 
 **Implementation:**
 - HTML parsing using goquery library
-- POST form submission with product names
-- Extracts product data from `<div class="wake-product">` elements
-- 15 store locations across Wake County
-
-**Features:**
-- Product name-based search (not codes)
-- Per-store inventory quantities
-- PLU (product lookup) codes
-- Store addresses (no coordinates provided)
-
-**Differences from VA:**
-- County-level system (not statewide)
-- Uses product names instead of numeric codes
-- Returns HTML instead of JSON
-- No geographic coordinates (could be geocoded if needed)
-- Wake County-specific PLU codes (prefixed with "wake-")
+- Searches by NC product code and validates the matching PLU in the returned HTML.
+- Resolves addresses using the checked-in coordinates for 27 known Wake County stores. The UI lists stores with missing coordinates without placing a marker at zero latitude and longitude.
+- Updates listed products every 24 hours and other listings hourly when the tracker runs. The cache contains positive stock only.
+- Replaces old stock on a confirmed sellout or explicit no-match response. Unrecognized responses fail the refresh.
 
 ### Future Counties
 
@@ -195,7 +183,7 @@ Each county may have completely different inventory systems.
 2. **Common Interface:** All trackers produce the same output format
 3. **Extensibility:** Easy to add new regions
 4. **Flexibility:** Each tracker can use different APIs/methods
-5. **Error Isolation:** One tracker failure doesn't stop others
+5. **Snapshot integrity:** An incomplete tracker run stops publication of the new regional snapshots
 6. **Backward Compatibility:** Maintains the current inventory JSON schema
 
 ## Rate Limiting & Best Practices
@@ -215,7 +203,7 @@ type Config struct {
 - **Respect APIs:** Always add delays between requests
 - **User-Agent:** Use browser-like headers to avoid blocking
 - **Retry Logic:** Implement exponential backoff
-- **Error Handling:** Skip problematic stores, don't fail entirely
+- **Error Handling:** Reject incomplete snapshots and keep the previous inventory files
 - **Logging:** Output progress to stderr, results to stdout
 
 ## Deployment Pipeline
@@ -227,14 +215,15 @@ type Config struct {
 4. Uploads the latest inventory artifacts for deploys
 
 **Frontend Deploy Workflow**:
-1. Runs on push or manual trigger
-2. Downloads the latest inventory artifacts
+1. Publishes after a successful inventory refresh on `main`, a frontend change on `main`, or a manual run on `main`.
+2. Serializes deployments and reads the current frontend and latest successful `main` inventory after entering the queue. Both regions must come from one snapshot at least as recent as the triggering refresh. Missing or invalid files stop publication.
 3. Injects the Google Maps API key into `index.html`
 4. Publishes static assets to Cloudflare Pages
 
 **Key Files**:
 - `.github/workflows/inventory-refresh.yml`: Inventory refresh + alerts workflow
 - `.github/workflows/deploy-cloudflare.yml`: Frontend deploy workflow
+- `scripts/stage-inventory.sh` checks the snapshot number and both regional files before staging them. Run `bash test/stage-inventory.sh` with jq to test it offline.
 - `.github/workflows/main.yml`: Docker build/test CI pipeline
 
 ## Output Format

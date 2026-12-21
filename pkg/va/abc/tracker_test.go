@@ -72,6 +72,9 @@ func TestNonexistentStoreDoesNotBlockActiveStores(t *testing.T) {
 				t.Fatalf("items=%v err=%v calls=%v", items, err, calls)
 			}
 			for _, item := range items {
+				if item.StoreURL != "https://www.abc.virginia.gov/stores/"+item.StoreID {
+					t.Errorf("incorrect store URL: %s", item.StoreURL)
+				}
 				if item.StoreID == "325" {
 					t.Fatal("nonexistent store produced inventory")
 				}
@@ -85,11 +88,11 @@ func TestPaddedNonexistentStoreResponse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !isNonexistentStore(400, body, "78") {
+	if !IsNonexistentStore(400, body, "78") {
 		t.Fatal("did not recognize store 078 for requested store 78")
 	}
-	if isNonexistentStore(400, body, "77") || isNonexistentStore(503, body, "78") ||
-		isNonexistentStore(400, []byte("No Store exists for store number '0078'"), "78") {
+	if IsNonexistentStore(400, body, "77") || IsNonexistentStore(503, body, "78") ||
+		IsNonexistentStore(400, []byte("No Store exists for store number '0078'"), "78") {
 		t.Fatal("accepted an unverified store response")
 	}
 }
@@ -114,7 +117,7 @@ func TestNonexistentStoreResponseMustBeExact(t *testing.T) {
 		{"not found", "No Store exists for store number &#39;325&#39;", 404, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := isNonexistentStore(tc.status, []byte(tc.body), "325"); got != tc.want {
+			if got := IsNonexistentStore(tc.status, []byte(tc.body), "325"); got != tc.want {
 				t.Fatalf("recognized=%v want=%v", got, tc.want)
 			}
 			if !tc.want {
@@ -170,9 +173,34 @@ func stubHTTP(t *testing.T, f stubTransport) {
 
 func testTracker(stores []string) *Tracker {
 	// Zero delay/backoff makes the real retry loop fast in offline tests.
-	return &Tracker{config: tracker.Config{MaxRetries: 5}, stores: stores, products: map[string]string{"P": "Fixture"}, storeRetries: map[int]int{}}
+	return &Tracker{config: tracker.Config{MaxRetries: 5}, stores: stores, products: map[string]string{"P": "Fixture"}}
 }
 
 func response(status int, body string) *http.Response {
 	return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}
+}
+
+func TestRejectsInvalidProductRows(t *testing.T) {
+	for _, row := range []string{
+		`{}`,
+		`{"productId":"P","storeInfo":{}}`,
+		`{"productId":"unknown","storeInfo":{"quantity":3}}`,
+		`{"productId":"P","storeInfo":{"quantity":1,"storeId":22}}`,
+		`{"productId":"P","storeInfo":{"quantity":1}},{"productId":"P","storeInfo":{"quantity":1}}`,
+	} {
+		stubHTTP(t, func(*http.Request) (*http.Response, error) { return response(200, `{"products":[`+row+`]}`), nil })
+		if _, err := testTracker([]string{"32"}).Track(); err == nil {
+			t.Errorf("accepted invalid product: %s", row)
+		}
+	}
+}
+
+func TestDuplicateStoreNumbers(t *testing.T) {
+	file := t.TempDir() + "/stores"
+	if err := os.WriteFile(file, []byte("32\n032\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&Tracker{}).loadStores(file); err == nil {
+		t.Fatal("accepted duplicate stores")
+	}
 }

@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
-	"io/ioutil"
+	"io"
 	"net/http"
 	"os"
 	"strconv"
@@ -17,11 +17,10 @@ import (
 
 // Tracker implements the tracker.Tracker interface for Virginia ABC
 type Tracker struct {
-	config       tracker.Config
-	stores       []string
-	products     map[string]string
-	storeRetries map[int]int
-	waitTime     int
+	config   tracker.Config
+	stores   []string
+	products map[string]string
+	waitTime int
 }
 
 // payloadIn represents the Virginia ABC API response
@@ -38,8 +37,8 @@ type payloadIn struct {
 				LineNumber           string `json:"LineNumber"`
 				Prefix               string `json:"Prefix"`
 			} `json:"phoneNumber"`
-			Quantity int `json:"quantity"`
-			StoreID  int `json:"storeId"`
+			Quantity *int `json:"quantity"`
+			StoreID  int  `json:"storeId"`
 		} `json:"storeInfo"`
 	} `json:"products"`
 	URL string `json:"url"`
@@ -48,9 +47,8 @@ type payloadIn struct {
 // New creates a new Virginia ABC tracker
 func New(storesFile, productsFile string) (*Tracker, error) {
 	t := &Tracker{
-		config:       tracker.DefaultConfig(),
-		storeRetries: make(map[int]int),
-		waitTime:     1,
+		config:   tracker.DefaultConfig(),
+		waitTime: 1,
 	}
 
 	// Load stores
@@ -75,11 +73,26 @@ func (t *Tracker) loadStores(filename string) error {
 	defer file.Close()
 
 	scanner := bufio.NewScanner(file)
+	seen := make(map[int]bool)
 	for scanner.Scan() {
-		t.stores = append(t.stores, scanner.Text())
+		value := strings.TrimSpace(scanner.Text())
+		if value == "" {
+			continue
+		}
+		id, err := strconv.Atoi(value)
+		if err != nil || id < 0 || seen[id] {
+			return fmt.Errorf("invalid or duplicate store number %q", value)
+		}
+		seen[id] = true
+		t.stores = append(t.stores, strconv.Itoa(id))
 	}
-
-	return scanner.Err()
+	if err := scanner.Err(); err != nil {
+		return err
+	}
+	if len(t.stores) == 0 {
+		return fmt.Errorf("empty store list")
+	}
+	return nil
 }
 
 // loadProducts reads the product list from a JSON file
@@ -90,7 +103,18 @@ func (t *Tracker) loadProducts(filename string) error {
 	}
 	defer file.Close()
 
-	return json.NewDecoder(file).Decode(&t.products)
+	if err := json.NewDecoder(file).Decode(&t.products); err != nil {
+		return err
+	}
+	if len(t.products) == 0 {
+		return fmt.Errorf("empty VA product catalog")
+	}
+	for code, name := range t.products {
+		if strings.TrimSpace(code) == "" || strings.TrimSpace(name) == "" {
+			return fmt.Errorf("missing product ID or name for %q", code)
+		}
+	}
+	return nil
 }
 
 // Name returns the tracker name
@@ -117,23 +141,15 @@ func (t *Tracker) Track() ([]tracker.InventoryItem, error) {
 	var inventory []tracker.InventoryItem
 	refreshedStores := 0
 
-	// Create comma-delimited product list for query string
-	productListString := ""
-	for key := range t.products {
-		if productListString == "" {
-			productListString = key
-		} else {
-			productListString += "," + key
-		}
-	}
-
+	attempts := 0
+	productListString := strings.Join(t.ProductCodes(), ",")
+	client := &http.Client{Timeout: t.config.Timeout}
 	for h := 0; h < len(t.stores); h++ {
 		// Sleep before each request except the first
 		if h > 0 {
 			time.Sleep(t.config.BaseDelay)
 		}
 
-		client := &http.Client{Timeout: t.config.Timeout}
 		req, err := http.NewRequest("GET", "https://www.abc.virginia.gov/webapi/inventory/mystore", nil)
 		if err != nil {
 			return nil, err
@@ -154,7 +170,7 @@ func (t *Tracker) Track() ([]tracker.InventoryItem, error) {
 			return nil, err
 		}
 
-		body, err := ioutil.ReadAll(resp.Body)
+		body, err := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		if err != nil {
 			return nil, err
@@ -165,19 +181,20 @@ func (t *Tracker) Track() ([]tracker.InventoryItem, error) {
 			// The checked-in store list can outlive a store. Only this exact,
 			// store-specific API response confirms that it is no longer in the
 			// inventory catalog. Other HTTP 400s remain refresh failures.
-			if isNonexistentStore(resp.StatusCode, body, t.stores[h]) {
+			if IsNonexistentStore(resp.StatusCode, body, t.stores[h]) {
+				attempts = 0
 				fmt.Fprintf(os.Stderr, "VA ABC confirms store %s does not exist; excluding it from this refresh\n", t.stores[h])
 				continue
 			}
-			t.storeRetries[h]++
+			attempts++
 			fmt.Fprintf(os.Stderr, "Got HTTP %d for store %s (retry %d, backoff %ds)\n",
-				resp.StatusCode, t.stores[h], t.storeRetries[h], t.waitTime)
+				resp.StatusCode, t.stores[h], attempts, t.waitTime)
 
 			// Missing stores make this snapshot incomplete. Never publish the
 			// successful subset as if it were a complete inventory refresh.
-			if t.storeRetries[h] >= t.config.MaxRetries {
+			if attempts >= t.config.MaxRetries {
 				return nil, fmt.Errorf("incomplete refresh: store %s failed after %d attempts (HTTP %d)",
-					t.stores[h], t.storeRetries[h], resp.StatusCode)
+					t.stores[h], attempts, resp.StatusCode)
 			}
 
 			time.Sleep(time.Duration(t.waitTime) * time.Second)
@@ -189,8 +206,9 @@ func (t *Tracker) Track() ([]tracker.InventoryItem, error) {
 			continue
 		}
 
+		attempts = 0
 		// Gradually reduce backoff on success
-		if resp.StatusCode == 200 && t.waitTime > 1 {
+		if t.waitTime > 1 {
 			t.waitTime = t.waitTime / 2
 		}
 
@@ -204,26 +222,28 @@ func (t *Tracker) Track() ([]tracker.InventoryItem, error) {
 		}
 		refreshedStores++
 
-		// Convert to common inventory format
-		for i := range pIn.Products {
-			if pIn.Products[i].StoreInfo.Quantity <= 0 {
-				continue // Skip items with no quantity
+		seen := make(map[string]bool)
+		for _, product := range pIn.Products {
+			store := product.StoreInfo
+			code := product.ProductID
+			name, known := t.products[code]
+			if !known || seen[code] || store.Quantity == nil ||
+				(store.StoreID != 0 && strconv.Itoa(store.StoreID) != t.stores[h]) {
+				return nil, fmt.Errorf("invalid product %q for store %s", code, t.stores[h])
 			}
-
-			storeID, _ := strconv.Atoi(t.stores[h])
+			seen[code] = true
+			if *store.Quantity <= 0 {
+				continue
+			}
 			item := tracker.InventoryItem{
 				Timestamp:   time.Now(),
-				ProductName: tracker.NormalizeProductName(t.products[pIn.Products[i].ProductID]),
-				ProductID:   pIn.Products[i].ProductID,
-				Location: tracker.Location{
-					Latitude:  pIn.Products[i].StoreInfo.Latitude,
-					Longitude: pIn.Products[i].StoreInfo.Longitude,
-				},
-				Quantity: pIn.Products[i].StoreInfo.Quantity,
-				StoreID:  strconv.Itoa(storeID),
-				StoreURL: fmt.Sprintf("https://www.abc.virginia.gov/stores/store-%d", storeID),
-				State:    "VA",
-				County:   "",
+				ProductName: tracker.NormalizeProductName(name),
+				ProductID:   code,
+				Location:    tracker.Location{Latitude: store.Latitude, Longitude: store.Longitude},
+				Quantity:    *store.Quantity,
+				StoreID:     t.stores[h],
+				StoreURL:    "https://www.abc.virginia.gov/stores/" + t.stores[h],
+				State:       "VA",
 			}
 			inventory = append(inventory, item)
 		}
@@ -237,7 +257,8 @@ func (t *Tracker) Track() ([]tracker.InventoryItem, error) {
 	return inventory, nil
 }
 
-func isNonexistentStore(status int, body []byte, store string) bool {
+// IsNonexistentStore recognizes only the explicit API response for this store.
+func IsNonexistentStore(status int, body []byte, store string) bool {
 	if status != http.StatusBadRequest {
 		return false
 	}

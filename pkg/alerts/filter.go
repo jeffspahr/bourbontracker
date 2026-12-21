@@ -26,21 +26,13 @@ func matchesPreferences(item tracker.InventoryItem, prefs Preferences) bool {
 		return false
 	}
 
-	// County filter (NC only)
-	if len(prefs.Counties) > 0 && !contains(prefs.Counties, item.County) {
+	// County-only subscriptions stay local. When VA is explicitly selected,
+	// Wake's county and listing filters apply only to NC items.
+	if len(prefs.Counties) > 0 && (item.State == "NC" || len(prefs.States) == 0) && !contains(prefs.Counties, item.County) {
 		return false
 	}
-
-	// Listing type filter (NC only - VA items don't have this field)
-	if len(prefs.ListingTypes) > 0 {
-		// For NC items, check if listing type matches
-		if item.State == "NC" {
-			if item.ListingType == "" || !contains(prefs.ListingTypes, item.ListingType) {
-				return false
-			}
-		}
-		// VA items pass through if they have listing type filter
-		// (VA doesn't have listing types, so we can't filter on them)
+	if item.State == "NC" && len(prefs.ListingTypes) > 0 && !contains(prefs.ListingTypes, item.ListingType) {
+		return false
 	}
 
 	// Product name filter
@@ -49,7 +41,7 @@ func matchesPreferences(item tracker.InventoryItem, prefs Preferences) bool {
 	}
 
 	// Product ID filter
-	if len(prefs.ProductIDs) > 0 && !matchesProductIDFilter(item.ProductID, prefs.ProductIDs) {
+	if len(prefs.ProductIDs) > 0 && !matchesProductIDFilter(item, prefs.ProductIDs) {
 		return false
 	}
 
@@ -71,51 +63,52 @@ func contains(slice []string, str string) bool {
 	return false
 }
 
-// matchesProductFilter checks if a product name matches any of the filter patterns
-func matchesProductFilter(productName string, filters []string) bool {
-	// Normalize the product name using tracker's normalization function
-	normalizedProduct := tracker.NormalizeProductName(productName)
+// ForSubscriber applies event opt-ins before the inventory filters.
+// Legacy subscriptions without alert_on receive only new arrivals.
+func (changes *ComparisonResult) ForSubscriber(prefs Preferences) []AlertItem {
+	var items []AlertItem
+	if prefs.AlertOn == nil || prefs.AlertOn.NewProductAtStore {
+		for _, item := range FilterForSubscriber(changes.NewItems, prefs) {
+			items = append(items, AlertItem{InventoryItem: item})
+		}
+	}
+	if prefs.AlertOn != nil && prefs.AlertOn.QuantityIncrease {
+		for _, change := range changes.QuantityChanges {
+			if change.Delta > 0 && matchesPreferences(change.Item, prefs) {
+				items = append(items, AlertItem{InventoryItem: change.Item, PreviousQuantity: change.OldQuantity})
+			}
+		}
+	}
+	return items
+}
 
+var namePunctuation = strings.NewReplacer("'", "", "’", "", ".", "", " ", "")
+
+func searchName(name string) string {
+	return namePunctuation.Replace(strings.ToLower(tracker.NormalizeProductName(name)))
+}
+
+func matchesProductFilter(productName string, filters []string) bool {
+	name := searchName(productName)
 	for _, filter := range filters {
-		// Wildcard matches everything
 		if filter == "*" {
 			return true
 		}
-
-		// Normalize the filter for consistent matching
-		normalizedFilter := tracker.NormalizeProductName(filter)
-
-		// Check if the product name contains the filter (substring match)
-		if strings.Contains(strings.ToLower(normalizedProduct), strings.ToLower(normalizedFilter)) {
+		if term := searchName(filter); term != "" && strings.Contains(name, term) {
 			return true
 		}
 	}
-
 	return false
 }
 
-// matchesProductIDFilter checks if a product ID matches any of the filter IDs
-func matchesProductIDFilter(productID string, filterIDs []string) bool {
-	for _, filterID := range filterIDs {
-		// Direct match
-		if productID == filterID {
-			return true
-		}
-
-		// Handle NC product IDs with "wake-" prefix
-		// NC product IDs are often prefixed with "wake-"
-		if strings.HasPrefix(productID, "wake-") {
-			unprefixed := strings.TrimPrefix(productID, "wake-")
-			if unprefixed == filterID {
-				return true
-			}
-		}
-
-		// Also check if filterID with wake- prefix matches
-		if "wake-"+filterID == productID {
+func matchesProductIDFilter(item tracker.InventoryItem, filterIDs []string) bool {
+	if item.State != "NC" {
+		return contains(filterIDs, item.ProductID)
+	}
+	for _, id := range filterIDs {
+		if strings.TrimPrefix(item.ProductID, "wake-") == strings.TrimPrefix(id, "wake-") {
 			return true
 		}
 	}
-
 	return false
 }

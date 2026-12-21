@@ -19,7 +19,7 @@ The updated single-file UI uses normal text line-height, 46px minimum control he
 | Readability | Higher contrast controls, larger touch targets, safe-area spacing, reduced-motion support, and a map skip link. |
 | Map failures | Configuration/authentication failures show a short user-facing message and retry action. |
 
-## Verification
+## Earlier verification
 
 - `node --test test/ui-regression.test.cjs`: 5 passing tests; no dependencies required.
 - `git diff --check`: passed.
@@ -30,8 +30,27 @@ The updated single-file UI uses normal text line-height, 46px minimum control he
 
 To reproduce locally with sample data, run `python3 test/ui-server.py 8001` and open `http://localhost:8001`. The server substitutes test inventory responses and leaves local inventory files untouched. Google Maps still uses the normal local configuration.
 
-## Verification limits and future work
+## Previous verification limits
 
 Google Maps rejected the local configuration, so live tiles and marker popups were not verified end to end. Repeat the map smoke test on an authorized origin. Viewport testing also does not substitute for a physical iPhone/Android test with the software keyboard open.
 
-Useful future improvements, outside this focused repair, include shareable filter URLs and a searchable store list as an alternative to the map. The existing All Regions flow can also silently omit a region when just one inventory file returns an HTTP error; a partial-data notice would make that clearer.
+## December 2026 review
+
+- Inventory loads independently of Maps. When a region fails, the available region stays usable with an explicit warning and retry. A store list covers missing coordinates, unavailable maps and keyboard browsing.
+- Region and listing changes keep only compatible selections. Searches match product names and codes independently. Large selections collapse to one review button.
+- Mobile results occupy space in the page. Swipes can continue into the page at either end of the list. Escape dismisses the picker without clearing the query, and arrow keys, Home and End navigate options.
+- The latest observation time is computed once per load. The product picker releases its options when closed, and a store renders products in batches of 50 on demand.
+
+Run `node --test test/ui-regression.test.cjs` for the dependency-free checks. Chromium and WebKit fixture checks covered eight sizes from 320×568 to 1440×900, including landscape and missing-map recovery. Large-catalog checks used 47,853 inventory rows. Browser emulation used a Maps test double for marker interactions. A physical-device keyboard and live Google tiles remain unverified.
+
+### Mobile keyboard checks
+
+With the product picker open, the list uses the space above the keyboard. Done sits beside the search field. Repeated taps in the field preserve the current rows and scroll position. A new query starts at the first match.
+
+Chromium and WebKit passed these checks with simulated keyboard resize and pan events, including a 375×667 layout with 315 pixels visible. To repeat on a phone, use a region with enough products to scroll.
+
+1. Open Products, scroll to the last option and tap its name as the keyboard closes. Confirm the selected chip matches the tapped row.
+2. Tap back into the search field without typing. Check that the list stays in place. Type a new query and check that results start at the top.
+3. Rotate with the keyboard open. Confirm the field, Done button and last result remain reachable. Swipe past the end of the list and check that the page scrolls.
+
+[Portrait picker](../screenshots/mobile-picker.png) · [Last option in landscape](../screenshots/mobile-picker-landscape.png)

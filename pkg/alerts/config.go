@@ -3,20 +3,41 @@ package alerts
 import (
 	"encoding/json"
 	"fmt"
-	"io/ioutil"
+	"os"
 	"regexp"
 )
 
 // LoadConfig loads and validates the subscriptions configuration file
 func LoadConfig(filePath string) (*Config, error) {
-	data, err := ioutil.ReadFile(filePath)
+	data, err := os.ReadFile(filePath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read config file: %w", err)
 	}
 
-	var config Config
-	if err := json.Unmarshal(data, &config); err != nil {
+	// Accept the original smtp sender block, but prefer explicit Mailgun settings.
+	var input struct {
+		Config
+		Mailgun json.RawMessage `json:"mailgun"`
+		SMTP    json.RawMessage `json:"smtp"`
+	}
+	if err := json.Unmarshal(data, &input); err != nil {
 		return nil, fmt.Errorf("failed to parse config JSON: %w", err)
+	}
+
+	config := input.Config
+	sender := input.Mailgun
+	if sender == nil {
+		sender = input.SMTP
+	}
+	// Older configs relied on the environment and omitted the sender or enabled flag.
+	config.Mailgun.Enabled = true
+	if sender != nil {
+		if string(sender) == "null" {
+			return nil, fmt.Errorf("sender configuration must be an object")
+		}
+		if err := json.Unmarshal(sender, &config.Mailgun); err != nil {
+			return nil, fmt.Errorf("invalid sender configuration: %w", err)
+		}
 	}
 
 	// Validate configuration
@@ -31,6 +52,12 @@ func LoadConfig(filePath string) (*Config, error) {
 func validateConfig(config *Config) error {
 	if config.Version == "" {
 		return fmt.Errorf("version field is required")
+	}
+
+	if config.Mailgun.FromEmail != "" {
+		if err := validateEmail(config.Mailgun.FromEmail); err != nil {
+			return fmt.Errorf("invalid sender: %w", err)
+		}
 	}
 
 	// Check for duplicate subscriber IDs
@@ -67,7 +94,7 @@ func validateEmail(email string) error {
 	// Basic email validation regex
 	emailRegex := regexp.MustCompile(`^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}$`)
 	if !emailRegex.MatchString(email) {
-		return fmt.Errorf("invalid email format: %s", email)
+		return fmt.Errorf("invalid email format")
 	}
 
 	return nil

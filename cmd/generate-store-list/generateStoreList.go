@@ -1,12 +1,17 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
-	"os"
 	"strconv"
+	"strings"
 	"time"
+
+	"github.com/jeffspahr/bourbontracker/pkg/tracker"
+	"github.com/jeffspahr/bourbontracker/pkg/va/abc"
 )
 
 func main() {
@@ -17,13 +22,13 @@ func main() {
 
 	fmt.Println("Scanning for valid Virginia ABC store numbers (0-499)...")
 
+	client := &http.Client{Timeout: 30 * time.Second}
 	for i := 0; i < 500; i++ {
 		// Sleep before each request except the first
 		if i > 0 {
 			time.Sleep(baseDelay)
 		}
 
-		client := &http.Client{}
 		req, err := http.NewRequest("GET", "https://www.abc.virginia.gov/webapi/inventory/mystore", nil)
 		if err != nil {
 			log.Fatal(err)
@@ -42,33 +47,50 @@ func main() {
 			log.Fatal(err)
 		}
 
-		if resp.StatusCode == 200 {
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			log.Fatal(err)
+		}
+		valid, err := checkStore(i, resp.StatusCode, body)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if valid {
 			stores = append(stores, strconv.Itoa(i))
 			fmt.Printf("✓ Store %d is valid (%d/%d)\n", i, len(stores), i+1)
 		} else if i%50 == 0 {
 			// Show progress every 50 stores
 			fmt.Printf("  Scanned %d/%d stores, found %d valid...\n", i+1, 500, len(stores))
 		}
-
-		resp.Body.Close()
 	}
 	fmt.Printf("\n✅ Scan complete! Found %d valid stores out of 500\n", len(stores))
-	fmt.Println("Writing stores to 'stores' file...")
-
-	// If the file doesn't exist, create it, or append to the file
-	file, err := os.OpenFile("stores", os.O_TRUNC|os.O_CREATE|os.O_WRONLY, 0755)
-	if err != nil {
+	if len(stores) == 0 {
+		log.Fatal("No active stores found, keeping the previous store list")
+	}
+	if err := tracker.WriteSnapshot("stores", []byte(strings.Join(stores, "\n")+"\n")); err != nil {
 		log.Fatal(err)
 	}
-	for i := 0; i < len(stores); i++ {
-		if _, err := file.WriteString(stores[i] + "\n"); err != nil {
-			file.Close() // ignore error; Write error takes precedence
-			log.Fatal(err)
-		}
-	}
-	if err := file.Close(); err != nil {
-		log.Fatal(err)
-	}
-
 	fmt.Printf("✅ Successfully wrote %d store numbers to 'stores' file\n", len(stores))
+}
+
+// Only a confirmed nonexistent store can be omitted. A transient failure or
+// an HTML response must not replace the working list with incomplete data.
+func checkStore(id, status int, body []byte) (bool, error) {
+	if abc.IsNonexistentStore(status, body, strconv.Itoa(id)) {
+		return false, nil
+	}
+	var result struct {
+		Products []struct {
+			ProductID string `json:"productId"`
+			StoreInfo struct {
+				StoreID int `json:"storeId"`
+			} `json:"storeInfo"`
+		} `json:"products"`
+	}
+	if status != http.StatusOK || json.Unmarshal(body, &result) != nil || len(result.Products) != 1 ||
+		result.Products[0].ProductID != "018006" || result.Products[0].StoreInfo.StoreID != id {
+		return false, fmt.Errorf("could not verify store %d (HTTP %d), keeping the previous store list", id, status)
+	}
+	return true, nil
 }

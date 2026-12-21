@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "smtp": {
+  "mailgun": {
     "enabled": true,
     "from_email": "alerts@caskwatch.com",
     "from_name": "Cask Watch Alerts"

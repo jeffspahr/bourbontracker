@@ -17,8 +17,8 @@ Track rare bourbon and spirits availability across multiple states' ABC stores w
 ## Features
 
 - 🗺️ **Interactive Google Maps visualization** - See spirits inventory on a color-coded map with geocoded locations
-- 🌎 **Multi-state support** - Virginia ABC (390 stores) + North Carolina Wake County (15 stores)
-- 🧠 **Smart caching** - Intelligent request optimization reduces API calls by 80% on scheduled runs
+- 🌎 **Multi-state support** - Virginia ABC and North Carolina Wake County
+- 🧠 **Smart caching** - Reuses recent Wake County inventory between scans
 - 🏷️ **Listing type filters** - Filter NC products by Limited, Allocation, Listed, Barrel, Christmas
 - 📊 **Comprehensive tracking** - 48,850+ items including rare allocations (Pappy, Blanton's, Buffalo Trace, etc.)
 - ⚡ **Optimized performance** - Conservative rate limiting prevents 429 errors
@@ -34,21 +34,17 @@ Interactive map showing spirits locations and quantities. Perfect for local use 
 
 **Quick Start:**
 ```bash
-# Copy config template and add your Google Maps API key
-cp config.example.js config.js
-# Edit config.js and add your API key
+# Optional for the map. The store list works without a key.
+# Copy config.example.js to config.js and set your Google Maps API key.
 
 # Build the tracker
 go build -o tracker ./cmd/tracker
 
-# Run tracker to generate inventory data (Virginia ABC only)
-./tracker
-
-# Run with Wake County NC included
+# Generate inventory-va.json and inventory-nc.json
 ./tracker -va -wake
 
 # Start local web server
-python3 -m http.server 8000
+python3 -m http.server 8000 --bind 127.0.0.1
 
 # Open http://localhost:8000 in your browser
 ```
@@ -92,7 +88,7 @@ Inspired by https://github.com/misfitlabs/pappytracker
 Tested on python3.
 
 # Generate List of Stores
-```go run generateStoreList.go```
+```go run ./cmd/generate-store-list```
 
 # Run the Tracker
 
@@ -107,8 +103,8 @@ Tested on python3.
 # Wake County NC only
 ./tracker -va=false -wake
 
-# Custom output file
-./tracker -output my-inventory.json
+# Custom output files
+./tracker -va -wake -output-va my-va.json -output-nc my-nc.json
 
 # Custom product list (for VA ABC)
 ./tracker -products my-products.json
@@ -120,23 +116,23 @@ Tested on python3.
 ## Supported Regions
 
 ### Virginia ABC (`-va`)
-- **Stores**: 390 across Virginia
+- **Stores**: 380 in the bundled Virginia store list
 - **Method**: REST API at `abc.virginia.gov`
 - **Product IDs**: Numeric codes (e.g., `018006` for Buffalo Trace)
 - **Products Tracked**: ~48 curated rare/allocated spirits
 - **Coordinates**: Yes (latitude/longitude for each store)
 
 ### Wake County NC (`-wake`)
-- **Stores**: 15 across Wake County
+- **Stores**: 27 known Wake County locations
 - **Method**: HTML parsing via web scraping at `wakeabc.com`
-- **Product Search**: NC Codes from state warehouse (e.g., `18006` for Buffalo Trace)
+- **Product Search**: NC Codes from state warehouse (e.g., `18366` for Buffalo Trace)
 - **Products Tracked**: All 3,167 products from NC ABC warehouse catalog
 - **Listing Types**: Limited, Allocation, Listed, Barrel, Christmas
-- **Coordinates**: Yes (geocoded latitude/longitude for all 15 stores)
+- **Coordinates**: Yes (geocoded latitude/longitude for known addresses)
 - **Smart Caching**:
   - "Listed" products: Update every 24 hours
   - Limited/Allocation/Barrel/Christmas: Update hourly
-  - Result: 80% reduction in API requests on scheduled runs
+  - Failed or incomplete checks stop the refresh before publishing new stock.
 
 ### Performance Stats
 - **Total Items**: 48,850+ tracked across both states
@@ -151,14 +147,32 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for details on adding new states/counties
 # Pull the latest version
 docker pull ghcr.io/jeffspahr/bourbontracker:latest
 
-# Run and save inventory.json to current directory
-docker run --rm -v $(pwd):/root ghcr.io/jeffspahr/bourbontracker
-
-# Or specify a version
-docker pull ghcr.io/jeffspahr/bourbontracker:1.0.1
-docker run --rm -v $(pwd):/root ghcr.io/jeffspahr/bourbontracker:1.0.1
+# Mount only the output directory so the image keeps its tracker and catalogs.
+docker run --rm -v "$PWD:/data" ghcr.io/jeffspahr/bourbontracker:latest \
+  /root/tracker -va -wake -output-va /data/inventory-va.json -output-nc /data/inventory-nc.json
 ```
 
-**Note:** The `-v $(pwd):/root` flag mounts the current directory so `inventory.json` is written to your host machine for use with the Google Maps visualization.
+## Alert preferences and testing
+
+Copy `subscriptions.example.json` to `subscriptions.json` for local use. Use `mailgun.enabled: false` to disable delivery. Older configs using `smtp` are read for sender settings. When both blocks are present, `mailgun` takes precedence. Configurations without an enabled flag retain the original delivery default.
+
+For each enabled subscriber, set `alert_on.new_product_at_store` and `alert_on.quantity_increase` independently. Omitting `alert_on` enables new arrivals only. A county-only filter limits alerts to the selected counties. To include Virginia as well, explicitly include both VA and NC in `states`. A missing or invalid snapshot skips comparisons for that region.
+
+```bash
+./scripts/validate-subscriptions.sh subscriptions.example.json
+go run ./cmd/alerter -dry-run -subscriptions test/subscriptions.test.json \
+  -previous-nc test/old-inventory-nc.json -current-nc test/new-inventory-nc.json
+```
+
+The dry run previews two matching subscriptions without contacting Mailgun.
+
+## Offline regression tests
+
+```bash
+go test -race ./...
+node --test test/ui-regression.test.cjs
+python3 test/geocoding_test.py
+```
+
 # Architecture in Kubernetes
  <img src="bourbontracker.png">

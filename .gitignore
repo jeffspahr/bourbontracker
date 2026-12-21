@@ -19,6 +19,8 @@
 /tracker-new
 /alerter
 inventory.json
+/inventory-va.json
+/inventory-nc.json
 inventory-test.json
 *.previous
 

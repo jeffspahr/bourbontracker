@@ -54,6 +54,7 @@ func TestProductFreshnessSelection(t *testing.T) {
 		{"fresh allocation", "Allocation", 30 * time.Minute, true, false},
 		{"old allocation", "Allocation", 2 * time.Hour, true, true},
 		{"absent", "Listed", 0, false, true},
+		{"future timestamp", "Listed", -time.Hour, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var existing []tracker.InventoryItem
@@ -249,5 +250,16 @@ func TestNonexistentVAStoreDoesNotBlockWakeCLI(t *testing.T) {
 	}
 	if string(ncData) != "[]" {
 		t.Fatalf("Wake refresh did not run and clear zero stock: %s output=%s", ncData, output)
+	}
+}
+
+func TestCurrentWakeInventoryDropsRetiredProducts(t *testing.T) {
+	cache := []tracker.InventoryItem{
+		{ProductID: "active", State: "NC", County: "Wake"},
+		{ProductID: "retired", State: "NC", County: "Wake"},
+		{ProductID: "active", State: "VA"},
+	}
+	if got := currentWakeInventory(cache, []string{"active"}); len(got) != 1 || got[0].ProductID != "active" || got[0].State != "NC" {
+		t.Fatalf("unexpected cache contents: %+v", got)
 	}
 }

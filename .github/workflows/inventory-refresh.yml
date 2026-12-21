@@ -32,6 +32,7 @@ jobs:
         uses: dawidd6/action-download-artifact@v28
         with:
           workflow: inventory-refresh.yml
+          branch: main
           workflow_conclusion: success
           name_is_regexp: true
           name: inventory-.*

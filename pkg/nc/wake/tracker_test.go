@@ -121,6 +121,7 @@ func TestParseRejectsUnknownOrIncompleteResponses(t *testing.T) {
 		"changed out of stock": productHTML("00026", `<p class="out-of-stock">Service error</p>`),
 		"bad quantity":         productHTML("00026", `<div class="inventory-collapse"><ul><li><span class="address">7200 Sandy Fork Rd.</span><span class="quantity">Unavailable</span></li></ul></div>`),
 		"missing address":      productHTML("00026", `<div class="inventory-collapse"><ul><li><span class="quantity">1 in stock</span></li></ul></div>`),
+		"duplicate products":   productHTML("00026", `<p class="out-of-stock">All Locations Out of Stock</p><div class="wake-product"><small>PLU: 00026</small></div>`),
 		"partial parse":        productHTML("00026", `<div class="inventory-collapse"><ul><li><span class="address">7200 Sandy Fork Rd.</span><span class="quantity">1 in stock</span></li><li>Unavailable</li></ul></div>`),
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -140,4 +141,22 @@ func productHTML(code, inventory string) string {
 
 func response(status int, body string) *http.Response {
 	return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}
+}
+
+func TestStoreRows(t *testing.T) {
+	const row = `<li><span class="address">7200 Sandy Fork Rd.<br/>Raleigh, NC 27609</span><span class="quantity">1,234 in stock</span></li>`
+	parse := func(rows string) (int, error) {
+		body := productHTML("00026", `<div class="inventory-collapse"><ul>`+rows+`</ul></div>`)
+		items, err := (&Tracker{}).parseSearchResults("00026", NCProduct{}, body)
+		if err != nil || len(items) == 0 {
+			return 0, err
+		}
+		return items[0].Quantity, nil
+	}
+	if qty, err := parse(row); err != nil || qty != 1234 {
+		t.Fatalf("quantity=%d, err=%v", qty, err)
+	}
+	if _, err := parse(row + row); err == nil {
+		t.Fatal("duplicate store accepted")
+	}
 }
