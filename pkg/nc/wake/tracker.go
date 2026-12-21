@@ -35,17 +35,15 @@ type Tracker struct {
 	client          *http.Client
 }
 
-// New creates a new Wake County ABC tracker
-func New(productsFile string) (*Tracker, error) {
-	// Load NC products from JSON
-	file, err := os.Open(productsFile)
+// ReadCatalog indexes tracked products, including codes with no current stock.
+func ReadCatalog(productsFile string) (map[string]NCProduct, error) {
+	data, err := os.ReadFile(productsFile)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open products file: %w", err)
 	}
-	defer file.Close()
 
 	var productList []NCProduct
-	if err := json.NewDecoder(file).Decode(&productList); err != nil {
+	if err := json.Unmarshal(data, &productList); err != nil {
 		return nil, fmt.Errorf("failed to parse products file: %w", err)
 	}
 
@@ -60,6 +58,15 @@ func New(productsFile string) (*Tracker, error) {
 
 	if len(products) == 0 {
 		return nil, fmt.Errorf("empty NC product catalog")
+	}
+	return products, nil
+}
+
+// New creates a new Wake County ABC tracker.
+func New(productsFile string) (*Tracker, error) {
+	products, err := ReadCatalog(productsFile)
+	if err != nil {
+		return nil, err
 	}
 
 	client := &http.Client{
@@ -96,6 +103,11 @@ func (t *Tracker) ProductCodes() []string {
 		codes = append(codes, code)
 	}
 	return codes
+}
+
+// ListingType returns the current catalog listing for an NC code.
+func (t *Tracker) ListingType(code string) string {
+	return t.products[code].ListingType
 }
 
 // StoreCount returns the number of known Wake County stores.

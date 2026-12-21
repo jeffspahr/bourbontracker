@@ -8,28 +8,23 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/PuerkitoBio/goquery"
+	"github.com/jeffspahr/bourbontracker/pkg/nc/wake"
 	"github.com/jeffspahr/bourbontracker/pkg/tracker"
 )
 
-// NCProduct represents a product from NC ABC warehouse
-type NCProduct struct {
-	NCCode      string `json:"nc_code"`
-	BrandName   string `json:"brand_name"`
-	ListingType string `json:"listing_type"`
-	Size        string `json:"size"`
-	Available   int    `json:"total_available"`
-	Supplier    string `json:"supplier,omitempty"`
-}
-
 var (
-	outputFile  = flag.String("output", "nc-products.json", "Output JSON file")
-	listingType = flag.String("listing", "", "Filter by listing type (Limited, Allocation, Listed, Barrel, Christmas)")
-	minCases    = flag.Int("min-cases", 0, "Minimum cases available to include")
+	ncCodePattern = regexp.MustCompile(`^[0-9]{5}$`)
+	casesPattern  = regexp.MustCompile(`^([0-9]+|[0-9]{1,3}(,[0-9]{3})+)$`)
+	outputFile    = flag.String("output", "nc-products.json", "Output JSON file")
+	listingType   = flag.String("listing", "", "Filter by listing type (Limited, Allocation, Listed, Barrel, Christmas)")
+	minCases      = flag.Int("min-cases", 0, "Minimum cases available to include")
 )
 
 func main() {
@@ -87,51 +82,55 @@ func main() {
 	}
 }
 
-func parseStockPage(html string) ([]NCProduct, error) {
+func parseStockPage(html string) ([]wake.NCProduct, error) {
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse HTML: %w", err)
 	}
 
-	var products []NCProduct
-
-	// Find the stock table and parse rows
-	doc.Find("table tbody tr").Each(func(i int, row *goquery.Selection) {
-		cols := row.Find("td")
-		if cols.Length() < 7 {
-			return // Skip rows without enough columns
+	// The mobile summary repeats the codes but omits listing types. Require
+	// exactly one detailed table and reject shifted columns or partial rows.
+	headings := []string{"NC Code", "Brand Name", "Listing Type", "Total Available", "Size", "Cases Per Pallet", "Supplier"}
+	table := doc.Find("table").FilterFunction(func(_ int, table *goquery.Selection) bool {
+		headers := table.Find("thead th")
+		for i, heading := range headings {
+			if strings.TrimSpace(headers.Eq(i).Text()) != heading {
+				return false
+			}
 		}
-
-		// Extract data from columns
-		ncCode := strings.TrimSpace(cols.Eq(0).Text())
-		brandName := strings.TrimSpace(cols.Eq(1).Text())
-		listingType := strings.TrimSpace(cols.Eq(2).Text())
-		availableText := strings.TrimSpace(cols.Eq(3).Text())
-		size := strings.TrimSpace(cols.Eq(4).Text())
-		supplier := strings.TrimSpace(cols.Eq(6).Text())
-
-		// Parse available quantity
-		available := 0
-		if availableText != "" {
-			available, _ = strconv.Atoi(strings.ReplaceAll(availableText, ",", ""))
-		}
-
-		// Skip empty rows
-		if ncCode == "" || brandName == "" {
-			return
-		}
-
-		product := NCProduct{
-			NCCode:      ncCode,
-			BrandName:   brandName,
-			ListingType: listingType,
-			Size:        size,
-			Available:   available,
-			Supplier:    supplier,
-		}
-
-		products = append(products, product)
+		return true
 	})
+	if table.Length() != 1 {
+		return nil, fmt.Errorf("expected one detailed stock table, found %d", table.Length())
+	}
+
+	var products []wake.NCProduct
+	seen := make(map[string]bool)
+	width := table.Find("thead th").Length()
+	for i, row := range table.Find("tbody tr").EachIter() {
+		cols := row.Find("td")
+		if cols.Length() != width {
+			return nil, fmt.Errorf("unexpected columns in stock row %d", i+1)
+		}
+		cell := func(index int) string { return strings.TrimSpace(cols.Eq(index).Text()) }
+		code, name, listing := cell(0), cell(1), cell(2)
+		if !ncCodePattern.MatchString(code) || seen[code] || name == "" {
+			return nil, fmt.Errorf("invalid or duplicate product in stock row %d", i+1)
+		}
+		if !slices.Contains([]string{"Limited", "Allocation", "Listed", "Barrel", "Christmas"}, listing) {
+			return nil, fmt.Errorf("unknown listing type in stock row %d", i+1)
+		}
+		cases := cell(3)
+		available, err := strconv.Atoi(strings.ReplaceAll(cases, ",", ""))
+		if err != nil || !casesPattern.MatchString(cases) {
+			return nil, fmt.Errorf("invalid availability in stock row %d", i+1)
+		}
+		seen[code] = true
+		products = append(products, wake.NCProduct{
+			NCCode: code, BrandName: name, ListingType: listing,
+			Available: available, Size: cell(4), Supplier: cell(6),
+		})
+	}
 
 	if len(products) == 0 {
 		return nil, fmt.Errorf("stock report contains no product rows")
@@ -139,8 +138,8 @@ func parseStockPage(html string) ([]NCProduct, error) {
 	return products, nil
 }
 
-func filterProducts(products []NCProduct) []NCProduct {
-	filtered := make([]NCProduct, 0)
+func filterProducts(products []wake.NCProduct) []wake.NCProduct {
+	filtered := make([]wake.NCProduct, 0)
 
 	for _, p := range products {
 		// Filter by listing type if specified

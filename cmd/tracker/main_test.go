@@ -38,28 +38,30 @@ func TestLoadExistingInventoryUsesActiveFilename(t *testing.T) {
 }
 
 func TestProductFreshnessSelection(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "products.json")
-	writeFile(t, path, `[{"nc_code":"A","brand_name":"Fixture","listing_type":"Listed"}]`)
-	tr, err := wake.New(path)
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, tc := range []struct {
-		name, listing   string
-		age             time.Duration
-		present, update bool
+		name, catalog, cached string
+		age                   time.Duration
+		update                bool
 	}{
-		{"fresh listed", "Listed", 2 * time.Hour, true, false},
-		{"old listed", "Listed", 25 * time.Hour, true, true},
-		{"fresh allocation", "Allocation", 30 * time.Minute, true, false},
-		{"old allocation", "Allocation", 2 * time.Hour, true, true},
-		{"absent", "Listed", 0, false, true},
-		{"future timestamp", "Listed", -time.Hour, true, true},
+		{"fresh listed", "Listed", "Listed", 2 * time.Hour, false},
+		{"old listed", "Listed", "Listed", 25 * time.Hour, true},
+		{"fresh allocation", "Allocation", "Allocation", 30 * time.Minute, false},
+		{"old allocation", "Allocation", "Allocation", 2 * time.Hour, true},
+		{"newly allocated", "Allocation", "Listed", time.Minute, true},
+		{"newly listed", "Listed", "Allocation", time.Minute, true},
+		{"absent", "Listed", "", 0, true},
+		{"future timestamp", "Listed", "Listed", -time.Hour, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "products.json")
+			writeFile(t, path, `[{"nc_code":"00026","brand_name":"Fixture","listing_type":"`+tc.catalog+`"}]`)
+			tr, err := wake.New(path)
+			if err != nil {
+				t.Fatal(err)
+			}
 			var existing []tracker.InventoryItem
-			if tc.present {
-				existing = []tracker.InventoryItem{{ProductID: "A", State: "NC", County: "Wake", ListingType: tc.listing, Timestamp: time.Now().Add(-tc.age)}}
+			if tc.cached != "" {
+				existing = []tracker.InventoryItem{{ProductID: "00026", State: "NC", County: "Wake", ListingType: tc.cached, Timestamp: time.Now().Add(-tc.age)}}
 			}
 			if got := getProductsNeedingUpdate(tr, existing); (len(got) > 0) != tc.update {
 				t.Fatalf("selection=%v expected update=%v", got, tc.update)
@@ -151,7 +153,7 @@ func TestWakeRefreshCLI(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			dir := t.TempDir()
 			cache, products := filepath.Join(dir, "inventory-nc.json"), filepath.Join(dir, "products.json")
-			original := `[{"bt.productId":"00026","bt.state":"NC","bt.county":"Wake","bt.quantity":7,"@timestamp":"2020-01-01T00:00:00Z"}]`
+			original := `[{"bt.productId":"00026","bt.state":"NC","bt.county":"Wake","bt.listingType":"Listed","bt.quantity":7,"@timestamp":"2020-01-01T00:00:00Z"}]`
 			if mode == "fresh-cache" {
 				original = strings.Replace(original, "2020-01-01T00:00:00Z", time.Now().UTC().Format(time.RFC3339), 1)
 			}
