@@ -75,9 +75,8 @@ type InventoryItem struct {
 
 **Implementation:**
 - HTTP requests with User-Agent headers
-- 250ms rate limiting between requests
-- Exponential backoff for failed requests
-- Reject an incomplete refresh after five failed attempts. Skip a retired store only when the API explicitly confirms its ID.
+- Checks stores sequentially with a 250 ms gap between stores. Each store gets up to five total attempts within two minutes. Backoff resets for each store and starts at one second, doubling on each retry.
+- Permanent failures end the scan immediately. Skip a retired store only when the API explicitly confirms its ID. An all-retired result fails the scan.
 
 ### Wake County, NC (`pkg/nc/wake`)
 
@@ -90,7 +89,9 @@ type InventoryItem struct {
 - Searches by NC product code and validates the matching PLU in the returned HTML.
 - Resolves addresses using the checked-in coordinates for 27 known Wake County stores. The UI lists stores with missing coordinates without placing a marker at zero latitude and longitude.
 - Reuses positive stock for up to 24 hours for Listed products and one hour for other listings. A new code or changed listing type forces a lookup at the next refresh.
-- Runs up to three lookups concurrently. Each worker waits one second before a new code. Temporary network errors and HTTP 408, 429, 500, 502, 503 and 504 get up to two retries after two and four seconds. A 429 or a longer `Retry-After` pauses all workers. If the requested delay exceeds a lookup's two-minute budget, the refresh stops and preserves the previous snapshot.
+- Reuses confirmed empty Listed results for eight hours from scan start. Only a complete scan can record these observations. The separate `inventory-nc.json.empty` file maps codes to timestamps and never contributes inventory rows or alert baselines. Cache hits keep their original times. Stock rows, listing changes and invalid timestamps override empty observations.
+- Runs up to three lookups concurrently. A shared gate spaces all starts at least 750 ms apart, including retries. Each 429 doubles the interval up to three seconds. Every ten consecutive successful responses after cooldown halve it back toward 750 ms. Waiting workers recheck extensions before starting.
+- Each product gets up to three attempts in two minutes. The first retry waits at least two seconds and the second waits at least four. A 429 or a server-requested delay pauses the entire scan.
 - Replaces old stock on a confirmed sellout or explicit no-match response. Unrecognized responses fail the refresh.
 
 ### Future Counties
@@ -194,7 +195,7 @@ Each county may have completely different inventory systems.
 ```go
 type Config struct {
     BaseDelay  time.Duration  // Delay between requests (250ms)
-    MaxRetries int            // Max retries per store (5)
+    MaxRetries int            // Max total attempts per Virginia store (5)
     Timeout    time.Duration  // HTTP timeout (30s)
 }
 ```
@@ -203,7 +204,8 @@ type Config struct {
 
 - **Respect APIs:** Always add delays between requests
 - **User-Agent:** Use browser-like headers to avoid blocking
-- **Retry Logic:** Implement exponential backoff
+- Both regions retry transient network failures and HTTP 408, 429, 500, 502, 503 and 504. A longer `Retry-After` in seconds or HTTP-date form takes precedence over exponential backoff. If the delay exhausts the lookup budget, the refresh fails without sending an early retry.
+- The CLI reports requests including retries, retry count, HTTP 429 and 503 counts, cooldown and elapsed time per region. Cooldown counts the time spent paused for a 429 or a server delay. Overlapping pauses count once. Ordinary pacing and local retry backoff without a server delay are excluded.
 - **Error Handling:** Reject incomplete snapshots and keep the previous inventory files
 - **Logging:** Output progress to stderr, results to stdout
 
@@ -211,18 +213,18 @@ type Config struct {
 
 ### Inventory refresh
 
-1. Scheduled runs start every six hours. Manual runs share a queue with scheduled runs on the same branch. The workflow restores one successful `main` artifact for the cache and alert comparisons.
+1. Scheduled runs start every six hours. Live scans run only on `main`, where manual and scheduled runs share a queue. The workflow restores one successful `main` artifact for caching and alert comparisons. Independent local runs and the optional Kubernetes CronJob do not participate in this queue. The CronJob forbids overlapping its own runs.
 2. The NC scraper reads the detailed [warehouse table](https://abc2.nc.gov/StoresBoards/Stocks). The preparation script combines previously stocked codes, the bundled `nc-products.json`, the last successful `nc-catalog.json` and the new report, in that order. Later sources override metadata by five-digit NC code. An absent listing or zero warehouse cases cannot establish that Wake stores sold out.
 3. A failed, malformed or unusually short report (under 80% of the bundled code count) produces a warning. The tracker continues with known products. A damaged saved catalog stops the run to avoid silently losing coverage. The tracker uses the merged `nc-active.json` to check Wake stores. Failed store lookups still prevent publication.
 4. On `main`, when a valid warehouse report first expands coverage, the alerter uses `-baseline-nc-products nc-products.json` to suppress initial arrivals for codes outside the bundled catalog and prior NC inventory. Existing restocks, increases and Virginia alerts still use subscriber preferences. A failed report or one that adds no codes leaves this protection in place for the next attempt.
-5. Each successful run archives `inventory-va.json` and `inventory-nc.json` together. After the first expansion, the archive also includes `nc-catalog.json`, even during later warehouse outages. Its presence in the previous snapshot enables regular alerts for subsequent releases.
+5. Each successful run archives `inventory-va.json`, `inventory-nc.json` and the optional `inventory-nc.json.empty` cache together. After the first expansion, the archive also includes `nc-catalog.json`, even during later warehouse outages. Its presence in the previous snapshot enables regular alerts for subsequent releases.
 
 ### Frontend deployment
 
 1. Publishes after a successful inventory refresh on `main`, a frontend change on `main`, or a manual run on `main`.
 2. Serializes deployments and reads the current frontend and latest successful `main` inventory after entering the queue. Both regions must come from one snapshot at least as recent as the triggering refresh. Missing or invalid files stop publication.
 3. Injects the Google Maps API key into `index.html`
-4. Publishes only the staged static assets and both regional snapshots to [Cloudflare Pages](cloudflare/DEPLOYMENT.md). The catalog stays in the refresh artifact.
+4. Publishes only the staged static assets and both regional snapshots to [Cloudflare Pages](cloudflare/DEPLOYMENT.md). The catalog and empty-result cache stay in the refresh artifact.
 
 **Key Files**:
 - `.github/workflows/inventory-refresh.yml`: Inventory refresh + alerts workflow

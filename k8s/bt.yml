@@ -5,6 +5,7 @@ metadata:
   namespace: bourbontracker
 spec:
   schedule: "*/15 * * * *"
+  concurrencyPolicy: Forbid
   jobTemplate:
     spec:
       template:

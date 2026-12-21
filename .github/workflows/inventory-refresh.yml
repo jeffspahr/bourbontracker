@@ -5,7 +5,8 @@ on:
   schedule:
     - cron: '0 */6 * * *' # Every 6 hours
 
-# Keep the catalog, stock and alert baseline in sequence across scheduled and manual runs.
+# Keep scheduled and manual main runs in sequence. A skipped branch dispatch
+# must not replace a pending production refresh in the concurrency group.
 concurrency:
   group: inventory-refresh-${{ github.ref }}
   cancel-in-progress: false
@@ -16,6 +17,7 @@ permissions:
 
 jobs:
   refresh-inventory:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
