@@ -28,8 +28,22 @@ class Element {
     }
     set innerHTML(value) { this.children = []; this._html = value; }
     get innerHTML() { return this._html || ''; }
-    appendChild(child) { this.children.push(child); return child; }
-    append(...children) { this.children.push(...children); }
+    appendChild(child) { this.children.push(child); child.parentElement = this; return child; }
+    append(...children) { children.forEach(child => this.appendChild(child)); }
+    get previousElementSibling() {
+        const siblings = this.parentElement.children;
+        return siblings[siblings.indexOf(this) - 1] || null;
+    }
+    get nextElementSibling() {
+        const siblings = this.parentElement.children;
+        return siblings[siblings.indexOf(this) + 1] || null;
+    }
+    remove() {
+        if (!this.parentElement) return;
+        const siblings = this.parentElement.children;
+        siblings.splice(siblings.indexOf(this), 1);
+        this.parentElement = null;
+    }
     replaceChildren(...children) { this.children = children; }
     setAttribute(name, value) { this.attributes.set(name, String(value)); }
     getAttribute(name) { return this.attributes.get(name) ?? null; }
@@ -44,7 +58,8 @@ class Element {
     querySelectorAll(selector) {
         const matches = child => selector.startsWith('.')
             ? child.className.split(' ').includes(selector.slice(1))
-            : selector === 'input[type="checkbox"]' && child.type === 'checkbox';
+            : selector === 'input[type="checkbox"]' ? child.type === 'checkbox'
+            : child.tagName === selector.toUpperCase();
         return this.children.flatMap(child => [
             ...(matches(child) ? [child] : []),
             ...(child.querySelectorAll?.(selector) || [])
@@ -429,6 +444,36 @@ test('bulk selection stays compact and closing the picker releases option contro
     const summary = app.getElement('selected-products').children;
     assert.equal(summary.length, 1);
     assert.match(summary[0].textContent, /100 selected/);
+});
+
+test('removing a product keeps the expanded review, nearby controls and keyboard focus', async () => {
+    const app = application(async () => response(Array.from({ length: 12 }, (_, i) => inventoryItem('VA', String(i)))));
+    await app.run('loadInventory()');
+    app.run('selectAllProducts()');
+    const list = app.getElement('selected-products');
+    list.children[0].onclick();
+    const summary = list.children[0];
+    const buttons = () => list.querySelectorAll('.product-chip-remove');
+    const next = buttons()[6];
+    let focused = null;
+    next.focus = () => { focused = next; };
+    buttons()[5].onclick({ detail: 0 });
+    assert.equal(buttons().length, 11);
+    assert.equal(buttons()[5], next);
+    assert.equal(focused, next);
+    assert.equal(list.children[0], summary);
+    assert.equal(summary.getAttribute('aria-expanded'), 'true');
+    assert.match(summary.textContent, /11 selected/);
+    assert.equal(app.run('selectedProducts.has("VA:5")'), false);
+    focused = null;
+    for (let n = 10; n >= 8; n--) {
+        buttons()[0].onclick({ detail: 1 });
+        assert.equal(buttons().length, n);
+    }
+    assert.equal(focused, null, 'pointer removal leaves focus alone');
+    assert.equal(list.children.length, 8, 'the summary disappears at eight without rebuilding the review');
+    assert.equal(buttons()[2], next);
+    assert.equal(app.getElement('unique-products').textContent, '8');
 });
 
 test('Escape dismisses the picker without triggering the native search clear action', async () => {

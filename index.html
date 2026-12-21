@@ -1164,10 +1164,13 @@
             }
 
             // Keep bulk selections from adding thousands of tab stops to the filters.
-            if (selectedProducts.size > 8) {
-                const review = document.createElement('button');
+            const summaryThreshold = 8;
+            let review;
+            const reviewLabel = () => `${selectedProducts.size.toLocaleString()} selected · ${expanded ? 'Collapse' : 'Show all'}`;
+            if (selectedProducts.size > summaryThreshold) {
+                review = document.createElement('button');
                 review.className = 'filter-btn filter-btn-clear';
-                review.textContent = `${selectedProducts.size.toLocaleString()} selected · ${expanded ? 'Collapse' : 'Show all'}`;
+                review.textContent = reviewLabel();
                 review.setAttribute('aria-expanded', String(expanded));
                 review.onclick = () => {
                     updateSelectedProductsDisplay(!expanded);
@@ -1195,10 +1198,16 @@
                     const neighbor = chip.nextElementSibling || chip.previousElementSibling;
                     selectedProducts.delete(productId);
                     chip.remove();
-                    if (expanded || !selectedProducts.size) updateSelectedProductsDisplay();
+                    // Keep the other controls in place so repeated removals preserve scroll and focus.
+                    if (review && selectedProducts.size <= summaryThreshold) {
+                        review.remove();
+                        review = null;
+                    } else if (review) {
+                        review.textContent = reviewLabel();
+                    }
                     applyFilters();
                     if (event.detail === 0) {
-                        const next = expanded ? container.querySelector('button') : neighbor?.querySelector('button');
+                        const next = neighbor?.querySelector('button');
                         (next || document.getElementById('product-search')).focus();
                     }
                 };
