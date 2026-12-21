@@ -17,6 +17,9 @@ if (( ${#snapshots[@]} )); then
       cp "$previous/$file" "$file.previous"
     fi
   done
+  if [[ -f "$previous/inventory-nc.json" && -f "$previous/inventory-nc.json.empty" ]]; then
+    cp "$previous/inventory-nc.json.empty" inventory-nc.json.empty
+  fi
 fi
 
 # Newer catalog metadata takes priority. A missing warehouse listing says

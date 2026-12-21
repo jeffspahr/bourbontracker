@@ -21,6 +21,7 @@
 inventory.json
 /inventory-va.json
 /inventory-nc.json
+*.json.empty
 inventory-test.json
 *.previous
 

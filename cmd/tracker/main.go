@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -36,13 +37,15 @@ func main() {
 	if *enableVA && *enableWake {
 		vaPath, vaErr := filepath.Abs(*outputVAFile)
 		ncPath, ncErr := filepath.Abs(*outputNCFile)
-		if vaErr != nil || ncErr != nil || vaPath == ncPath {
+		if vaErr != nil || ncErr != nil || vaPath == ncPath || vaPath == ncPath+".empty" {
 			log.Fatal("VA and NC require separate, valid output paths")
 		}
 	}
 
 	var vaInventory []tracker.InventoryItem
 	var ncInventory []tracker.InventoryItem
+	var emptyListed map[string]time.Time
+	emptyPath := *outputNCFile + ".empty"
 
 	// Run VA tracker
 	if *enableVA {
@@ -56,8 +59,9 @@ func main() {
 		fmt.Fprintf(os.Stderr, "  Products: %d\n", len(va.ProductCodes()))
 
 		startTime := time.Now()
-		items, err := va.Track()
+		items, stats, err := va.TrackWithStats(context.Background())
 		duration := time.Since(startTime)
+		reportRequests(va.Name(), stats, duration)
 
 		if err != nil {
 			log.Fatalf("ERROR: %s tracker failed: %v\n", va.Name(), err)
@@ -80,17 +84,21 @@ func main() {
 		}
 
 		existingNCInventory = currentWakeInventory(existingNCInventory, wakeTracker.ProductCodes())
-		// Determine which products need updating based on age and listing type
-		productsToUpdate := getProductsNeedingUpdate(wakeTracker, existingNCInventory)
+		var previousEmpty map[string]time.Time
+		if existingNCInventory != nil {
+			previousEmpty = loadEmptyListed(emptyPath)
+		}
+		productsToUpdate, reused := selectWakeProducts(wakeTracker, existingNCInventory, previousEmpty, time.Now())
 		wakeTracker.SetProductsToTrack(productsToUpdate)
 
 		fmt.Fprintf(os.Stderr, "Running %s tracker...\n", wakeTracker.Name())
 		fmt.Fprintf(os.Stderr, "  Stores: %d\n", wakeTracker.StoreCount())
 		fmt.Fprintf(os.Stderr, "  Products: %d (updating %d)\n", len(wakeTracker.ProductCodes()), len(productsToUpdate))
-
+		fmt.Fprintf(os.Stderr, "  Cached empty Listed products: %d\n", len(reused))
 		startTime := time.Now()
-		items, err := wakeTracker.Track()
+		items, stats, err := wakeTracker.TrackWithStats(context.Background())
 		duration := time.Since(startTime)
+		reportRequests(wakeTracker.Name(), stats, duration)
 
 		if err != nil {
 			log.Fatalf("ERROR: %s tracker failed; cached inventory unchanged: %v", wakeTracker.Name(), err)
@@ -101,6 +109,17 @@ func main() {
 		// Track succeeds only when every selected product was refreshed. Include
 		// successful zero-stock products when removing their previous records.
 		ncInventory = mergeInventory(existingNCInventory, items, productsToUpdate)
+		// Only a complete scan proves that a selected code with no rows is
+		// empty. Date new entries from scan start so slow lookups never extend freshness.
+		emptyListed = reused
+		for _, code := range productsToUpdate {
+			if wakeTracker.ListingType(code) == "Listed" {
+				emptyListed[code] = startTime.UTC()
+			}
+		}
+		for _, item := range items {
+			delete(emptyListed, item.ProductID)
+		}
 	}
 
 	if !*enableVA && !*enableWake {
@@ -117,6 +136,13 @@ func main() {
 		if err := writeInventory(inventoryOutput{label: "NC", path: *outputNCFile, items: ncInventory}); err != nil {
 			log.Fatalf("Failed to write NC inventory file: %v", err)
 		}
+		data, err := json.Marshal(emptyListed)
+		if err == nil {
+			err = tracker.WriteSnapshot(emptyPath, data)
+		}
+		if err != nil {
+			log.Printf("Warning: could not save Wake empty-result cache: %v", err)
+		}
 	}
 
 	fmt.Fprintf(os.Stderr, "\n")
@@ -127,6 +153,39 @@ func main() {
 	}
 	if *enableWake {
 		fmt.Fprintf(os.Stderr, "  NC: %d items\n", len(ncInventory))
+	}
+}
+
+// Report even a failed scan before the CLI exits. Keep product data and raw
+// errors out of the job summary. A reporting failure must not affect stock.
+func reportRequests(region string, stats tracker.RequestStats, elapsed time.Duration) {
+	cooldown := stats.Cooldown.Round(time.Millisecond)
+	elapsed = elapsed.Round(time.Millisecond)
+	fmt.Fprintf(os.Stderr, "  %s — requests=%d retries=%d http_429=%d http_503=%d cooldown=%v elapsed=%v\n",
+		region, stats.Requests, stats.Retries, stats.RateLimited, stats.Unavailable, cooldown, elapsed)
+	path := os.Getenv("GITHUB_STEP_SUMMARY")
+	if path == "" {
+		return
+	}
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0600)
+	if err == nil {
+		// Each Actions step gets its own summary file. Append the first
+		// region immediately in case the next region never finishes.
+		var info os.FileInfo
+		info, err = file.Stat()
+		if err == nil && info.Size() == 0 {
+			_, err = fmt.Fprintln(file, "| Region | Requests | Retries | HTTP 429 | HTTP 503 | Cooldown | Elapsed |\n|---|---:|---:|---:|---:|---:|---:|")
+		}
+		if err == nil {
+			_, err = fmt.Fprintf(file, "| %s | %d | %d | %d | %d | %v | %v |\n",
+				region, stats.Requests, stats.Retries, stats.RateLimited, stats.Unavailable, cooldown, elapsed)
+		}
+		if closeErr := file.Close(); err == nil {
+			err = closeErr
+		}
+	}
+	if err != nil {
+		log.Printf("Warning: could not append request totals to the job summary: %v", err)
 	}
 }
 
@@ -147,19 +206,18 @@ func writeInventory(output inventoryOutput) error {
 	return nil
 }
 
-// loadExistingInventory loads the existing inventory file
+// A missing or unreadable snapshot returns nil. A valid sold-out region returns a non-nil empty slice.
 func loadExistingInventory(filename string) []tracker.InventoryItem {
 	data, err := os.ReadFile(filename)
 	if err != nil {
-		// File doesn't exist or can't be read, return empty inventory
 		fmt.Fprintf(os.Stderr, "No existing inventory found, will create fresh data\n")
-		return []tracker.InventoryItem{}
+		return nil
 	}
 
 	var inventory []tracker.InventoryItem
 	if err := json.Unmarshal(data, &inventory); err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to parse existing inventory: %v\n", err)
-		return []tracker.InventoryItem{}
+		return nil
 	}
 
 	return inventory
@@ -176,8 +234,25 @@ func currentWakeInventory(cache []tracker.InventoryItem, codes []string) []track
 	})
 }
 
-// getProductsNeedingUpdate determines which NC products need updating
-func getProductsNeedingUpdate(wakeTracker *wake.Tracker, existingInventory []tracker.InventoryItem) []string {
+func loadEmptyListed(path string) map[string]time.Time {
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	var empty map[string]time.Time
+	if err == nil {
+		err = json.Unmarshal(data, &empty)
+	}
+	if err != nil {
+		log.Printf("Warning: ignoring unusable Wake empty-result cache: %v", err)
+		return nil
+	}
+	return empty
+}
+
+// selectWakeProducts returns the codes to look up and only the empty results
+// reused by this scan. Cache hits retain their original observation times.
+func selectWakeProducts(wakeTracker *wake.Tracker, existingInventory []tracker.InventoryItem, empty map[string]time.Time, now time.Time) ([]string, map[string]time.Time) {
 	// Only reuse observations made under the current listing. A type change
 	// affects the map, subscriber filters and how long the stock stays fresh.
 	productTimestamps := make(map[string]time.Time)
@@ -199,34 +274,32 @@ func getProductsNeedingUpdate(wakeTracker *wake.Tracker, existingInventory []tra
 		}
 	}
 
-	// Determine which products need updating
-	var productsToUpdate []string
-	now := time.Now()
-
-	// Load NC products to get all product codes
-	allProducts := wakeTracker.ProductCodes()
-
-	for _, ncCode := range allProducts {
-		timestamp, exists := productTimestamps[ncCode]
-		if !exists || reclassified[ncCode] {
-			productsToUpdate = append(productsToUpdate, ncCode)
+	var updates []string
+	reused := make(map[string]time.Time)
+	for _, code := range wakeTracker.ProductCodes() {
+		ts, stocked := productTimestamps[code]
+		listed := wakeTracker.ListingType(code) == "Listed"
+		if reclassified[code] {
+			updates = append(updates, code)
 			continue
 		}
-
-		age := now.Sub(timestamp)
-
-		// "Listed" products: update every 24 hours
-		// Other types (Limited, Allocation, Barrel, Christmas): update every hour
 		ttl := time.Hour
-		if wakeTracker.ListingType(ncCode) == "Listed" {
+		if listed {
 			ttl = 24 * time.Hour
 		}
-		if age < 0 || age >= ttl {
-			productsToUpdate = append(productsToUpdate, ncCode)
+		if age := now.Sub(ts); stocked && age >= 0 && age < ttl {
+			continue
 		}
+		// Skip one ordinary six-hour check. Never hide an existing
+		// stock row or slow down checks for scarce releases.
+		checked, ok := empty[code]
+		if !stocked && listed && ok && !checked.After(now) && now.Sub(checked) < 8*time.Hour {
+			reused[code] = checked
+			continue
+		}
+		updates = append(updates, code)
 	}
-
-	return productsToUpdate
+	return updates, reused
 }
 
 // mergeInventory replaces only successfully refreshed Wake products, including

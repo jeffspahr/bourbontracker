@@ -2,6 +2,7 @@ package abc
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -20,7 +21,6 @@ type Tracker struct {
 	config   tracker.Config
 	stores   []string
 	products map[string]string
-	waitTime int
 }
 
 // payloadIn represents the Virginia ABC API response
@@ -46,10 +46,7 @@ type payloadIn struct {
 
 // New creates a new Virginia ABC tracker
 func New(storesFile, productsFile string) (*Tracker, error) {
-	t := &Tracker{
-		config:   tracker.DefaultConfig(),
-		waitTime: 1,
-	}
+	t := &Tracker{config: tracker.DefaultConfig()}
 
 	// Load stores
 	if err := t.loadStores(storesFile); err != nil {
@@ -136,89 +133,32 @@ func (t *Tracker) StoreCount() int {
 	return len(t.stores)
 }
 
-// Track queries all stores and returns inventory items
+// Track queries all stores and returns inventory items.
 func (t *Tracker) Track() ([]tracker.InventoryItem, error) {
+	items, _, err := t.TrackWithStats(context.Background())
+	return items, err
+}
+
+// TrackWithStats keeps requests sequential and returns totals even on failure.
+func (t *Tracker) TrackWithStats(ctx context.Context) ([]tracker.InventoryItem, tracker.RequestStats, error) {
 	var inventory []tracker.InventoryItem
+	var stats tracker.RequestStats
 	refreshedStores := 0
-
-	attempts := 0
-	productListString := strings.Join(t.ProductCodes(), ",")
+	products := strings.Join(t.ProductCodes(), ",")
 	client := &http.Client{Timeout: t.config.Timeout}
-	for h := 0; h < len(t.stores); h++ {
-		// Sleep before each request except the first
-		if h > 0 {
-			time.Sleep(t.config.BaseDelay)
-		}
-
-		req, err := http.NewRequest("GET", "https://www.abc.virginia.gov/webapi/inventory/mystore", nil)
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Add("Content-type", "application/json")
-		req.Header.Add("Accept", "application/json")
-		req.Header.Add("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
-		req.Header.Add("Referer", "https://www.abc.virginia.gov/")
-
-		q := req.URL.Query()
-		q.Add("storeNumbers", t.stores[h])
-		q.Add("productCodes", productListString)
-		req.URL.RawQuery = q.Encode()
-
-		resp, err := client.Do(req)
-		if err != nil {
-			return nil, err
-		}
-
-		body, err := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if err != nil {
-			return nil, err
-		}
-
-		// Handle non-200 responses
-		if resp.StatusCode != 200 {
-			// The checked-in store list can outlive a store. Only this exact,
-			// store-specific API response confirms that it is no longer in the
-			// inventory catalog. Other HTTP 400s remain refresh failures.
-			if IsNonexistentStore(resp.StatusCode, body, t.stores[h]) {
-				attempts = 0
-				fmt.Fprintf(os.Stderr, "VA ABC confirms store %s does not exist; excluding it from this refresh\n", t.stores[h])
-				continue
+	for i, storeID := range t.stores {
+		if i > 0 {
+			if err := tracker.WaitUntil(ctx, time.Now().Add(t.config.BaseDelay)); err != nil {
+				return nil, stats, err
 			}
-			attempts++
-			fmt.Fprintf(os.Stderr, "Got HTTP %d for store %s (retry %d, backoff %ds)\n",
-				resp.StatusCode, t.stores[h], attempts, t.waitTime)
-
-			// Missing stores make this snapshot incomplete. Never publish the
-			// successful subset as if it were a complete inventory refresh.
-			if attempts >= t.config.MaxRetries {
-				return nil, fmt.Errorf("incomplete refresh: store %s failed after %d attempts (HTTP %d)",
-					t.stores[h], attempts, resp.StatusCode)
-			}
-
-			time.Sleep(time.Duration(t.waitTime) * time.Second)
-			t.waitTime = t.waitTime * 2
-			if t.waitTime > 512 {
-				t.waitTime = 512 // Cap backoff
-			}
-			h-- // Retry this store
+		}
+		pIn, err := t.lookupStore(ctx, client, storeID, products, &stats)
+		if err != nil {
+			return nil, stats, fmt.Errorf("incomplete refresh: store %s: %w", storeID, err)
+		}
+		if pIn == nil {
+			fmt.Fprintf(os.Stderr, "VA ABC confirms store %s does not exist; excluding it from this refresh\n", storeID)
 			continue
-		}
-
-		attempts = 0
-		// Gradually reduce backoff on success
-		if t.waitTime > 1 {
-			t.waitTime = t.waitTime / 2
-		}
-
-		// Parse response
-		var pIn payloadIn
-		if err := json.Unmarshal(body, &pIn); err != nil {
-			return nil, fmt.Errorf("failed to parse response for store %s: %w", t.stores[h], err)
-		}
-		if pIn.Products == nil {
-			return nil, fmt.Errorf("missing products in response for store %s", t.stores[h])
 		}
 		refreshedStores++
 
@@ -228,8 +168,8 @@ func (t *Tracker) Track() ([]tracker.InventoryItem, error) {
 			code := product.ProductID
 			name, known := t.products[code]
 			if !known || seen[code] || store.Quantity == nil ||
-				(store.StoreID != 0 && strconv.Itoa(store.StoreID) != t.stores[h]) {
-				return nil, fmt.Errorf("invalid product %q for store %s", code, t.stores[h])
+				(store.StoreID != 0 && strconv.Itoa(store.StoreID) != storeID) {
+				return nil, stats, fmt.Errorf("invalid product %q for store %s", code, storeID)
 			}
 			seen[code] = true
 			if *store.Quantity <= 0 {
@@ -241,8 +181,8 @@ func (t *Tracker) Track() ([]tracker.InventoryItem, error) {
 				ProductID:   code,
 				Location:    tracker.Location{Latitude: store.Latitude, Longitude: store.Longitude},
 				Quantity:    *store.Quantity,
-				StoreID:     t.stores[h],
-				StoreURL:    "https://www.abc.virginia.gov/stores/" + t.stores[h],
+				StoreID:     storeID,
+				StoreURL:    "https://www.abc.virginia.gov/stores/" + storeID,
 				State:       "VA",
 			}
 			inventory = append(inventory, item)
@@ -252,9 +192,101 @@ func (t *Tracker) Track() ([]tracker.InventoryItem, error) {
 	// An all-missing response could indicate an upstream catalog outage.
 	// Do not replace the entire inventory with an unverified empty snapshot.
 	if len(t.stores) > 0 && refreshedStores == 0 {
-		return nil, fmt.Errorf("incomplete refresh: no stores returned inventory")
+		return nil, stats, fmt.Errorf("incomplete refresh: no stores returned inventory")
 	}
-	return inventory, nil
+	return inventory, stats, nil
+}
+
+// A nil result without an error is reserved for a confirmed retired store.
+func (t *Tracker) lookupStore(ctx context.Context, client *http.Client, storeID, products string, stats *tracker.RequestStats) (*payloadIn, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://www.abc.virginia.gov/webapi/inventory/mystore", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+	req.Header.Set("Referer", "https://www.abc.virginia.gov/")
+	q := req.URL.Query()
+	q.Set("storeNumbers", storeID)
+	q.Set("productCodes", products)
+	req.URL.RawQuery = q.Encode()
+
+	backoff := time.Second
+	for attempt := 1; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		stats.Requests++
+		if attempt > 1 {
+			stats.Retries++
+		}
+		resp, err := client.Do(req)
+		retryStatus := err == nil && tracker.TransientStatus(resp.StatusCode)
+		var data *payloadIn
+		var serverDelay time.Duration
+		var limited bool
+		if retryStatus {
+			resp.Body.Close()
+			limited = resp.StatusCode == http.StatusTooManyRequests
+			if limited {
+				stats.RateLimited++
+			} else if resp.StatusCode == http.StatusServiceUnavailable {
+				stats.Unavailable++
+			}
+			serverDelay = tracker.RetryAfter(resp.Header.Get("Retry-After"))
+			err = fmt.Errorf("HTTP %d", resp.StatusCode)
+		} else if err == nil {
+			data, err = readStore(resp, storeID)
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err == nil || (!retryStatus && !tracker.TransientNetworkError(err)) {
+			return data, err
+		}
+		if attempt >= t.config.MaxRetries {
+			return nil, fmt.Errorf("failed after %d attempts: %w", attempt, err)
+		}
+		delay := max(backoff, serverDelay)
+		fmt.Fprintf(os.Stderr, "Retrying VA store %s after attempt %d in %v: %v\n", storeID, attempt, delay, err)
+		start := time.Now()
+		err = tracker.WaitUntil(ctx, start.Add(delay))
+		if limited || serverDelay > 0 {
+			stats.Cooldown += time.Since(start)
+		}
+		if err != nil {
+			return nil, err
+		}
+		backoff *= 2
+	}
+}
+
+func readStore(resp *http.Response, storeID string) (*payloadIn, error) {
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusBadRequest {
+		body, err := io.ReadAll(resp.Body)
+		if err == nil && IsNonexistentStore(resp.StatusCode, body, storeID) {
+			return nil, nil
+		}
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	var data payloadIn
+	if err := json.Unmarshal(body, &data); err != nil {
+		return nil, fmt.Errorf("failed to parse response: %w", err)
+	}
+	if data.Products == nil {
+		return nil, fmt.Errorf("missing products in response")
+	}
+	return &data, nil
 }
 
 // IsNonexistentStore recognizes only the explicit API response for this store.

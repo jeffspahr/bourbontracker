@@ -123,6 +123,7 @@ python3 -B dict2json.py > products.json.tmp && mv products.json.tmp products.jso
 - **Product IDs**: Numeric codes (e.g., `018006` for Buffalo Trace)
 - **Products Tracked**: ~48 curated rare/allocated spirits
 - **Coordinates**: Yes (latitude/longitude for each store)
+- The tracker checks one store at a time, honors `Retry-After` and limits each store to five attempts within two minutes.
 
 ### Wake County NC (`-wake`)
 - **Stores**: 27 known Wake County locations
@@ -133,11 +134,14 @@ python3 -B dict2json.py > products.json.tmp && mv products.json.tmp products.jso
 - **Coordinates**: Yes (geocoded latitude/longitude for known addresses)
 - **Smart Caching**:
   - Positive stock is reusable for 24 hours for Listed products and one hour for other categories. New codes and listing changes trigger a lookup at the next scan.
+  - A confirmed empty Listed result can skip the next six-hour scan. The tracker stores these checks for eight hours in `inventory-nc.json.empty` beside the NC output. With a custom output name it appends `.empty`. Delete this file to recheck empty listings sooner. All other categories still get checked on every scan when empty.
   - A failed warehouse report leaves known products eligible for scanning. Failed store checks stop the refresh before publication.
 
 ### Scheduled coverage
 
-[Refresh Inventory](.github/workflows/inventory-refresh.yml) runs every six hours and supports manual runs. On the first successful NC catalog expansion, stock for newly tracked codes establishes a baseline. Later arrivals and quantity increases follow subscriber preferences. The tracker limits Wake requests to three concurrent lookups with a one-second delay per lookup.
+[Refresh Inventory](.github/workflows/inventory-refresh.yml) runs every six hours. Start manual refreshes on `main` to share the scheduled queue. Other branches skip live scans. The first successful NC catalog expansion establishes a baseline for newly tracked codes. Later arrivals and quantity increases follow subscriber preferences.
+
+The tracker keeps at most three Wake lookups in flight. It spaces all starts at least 750 ms apart, slows down after a 429 and recovers gradually. Both regions report requests, retries, HTTP 429 and 503 counts, cooldown time and elapsed time in the logs and Actions summary.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for details on adding new states/counties.
 

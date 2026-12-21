@@ -46,7 +46,7 @@ type Config struct {
 	// BaseDelay is the delay between requests to avoid rate limiting
 	BaseDelay time.Duration
 
-	// MaxRetries is the maximum number of retries per store
+	// MaxRetries limits total attempts per store, including the first request.
 	MaxRetries int
 
 	// Timeout is the HTTP request timeout
