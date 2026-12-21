@@ -152,7 +152,6 @@
             right: 0;
             max-height: min(440px, 50dvh);
             overflow-y: auto;
-            overscroll-behavior: contain;
             background: white;
             border: 1px solid #82939e;
             border-radius: 8px;
@@ -242,7 +241,6 @@
             gap: 6px;
             max-height: 112px;
             overflow-y: auto;
-            overscroll-behavior: contain;
             padding: 2px;
         }
 
@@ -500,6 +498,15 @@
             #product-dropdown { max-height: min(360px, 45dvh); }
             #selected-products { max-height: 104px; }
             #map-container { min-height: 360px; flex-basis: 360px; }
+        }
+
+        @media (max-width: 768px), (max-height: 500px), (pointer: coarse) {
+            #product-search { scroll-margin-top: 12px; }
+            #product-dropdown {
+                position: relative;
+                top: auto;
+                margin-top: 6px;
+            }
         }
 
         @supports (padding: env(safe-area-inset-left)) {
@@ -851,15 +858,18 @@
                         firstOption?.focus();
                     }
                 });
-                document.getElementById('product-filter-container').addEventListener('focusout', (event) => {
-                    if (!event.currentTarget.contains(event.relatedTarget)) closeDropdown();
+                // Let pointer clicks finish before collapsing the list and moving the controls below it.
+                const container = document.getElementById('product-filter-container');
+                document.addEventListener('focusin', (event) => {
+                    if (!container.contains(event.target) && event.target.matches(':focus-visible')) {
+                        closeDropdown();
+                    }
                 });
                 searchInput.setAttribute('data-initialized', 'true');
 
                 // Close dropdown when clicking outside or pressing Escape
                 document.addEventListener('click', (e) => {
                     const dropdown = document.getElementById('product-dropdown');
-                    const container = document.getElementById('product-filter-container');
 
                     if (!container.contains(e.target) && dropdown.style.display === 'block') {
                         closeDropdown();
@@ -959,7 +969,7 @@
             doneBtn.textContent = 'Done';
             doneBtn.onclick = (e) => {
                 e.stopPropagation();
-                closeDropdown(true);
+                closeDropdown(e.detail === 0);
             };
 
             header.appendChild(headerText);
@@ -995,8 +1005,13 @@
                 empty.textContent = 'No matching products. Try another name or product ID.';
                 dropdown.appendChild(empty);
             }
+            const opening = dropdown.style.display !== 'block';
             dropdown.style.display = 'block';
-            document.getElementById('product-search').setAttribute('aria-expanded', 'true');
+            e.target.setAttribute('aria-expanded', 'true');
+            if (opening && window.matchMedia('(max-width: 768px), (max-height: 500px), (pointer: coarse)').matches) {
+                // Leave room for results above the on-screen keyboard.
+                e.target.scrollIntoView({ block: 'start' });
+            }
         }
 
         function toggleProduct(productId) {

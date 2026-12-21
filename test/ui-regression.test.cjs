@@ -214,3 +214,32 @@ test('stores with identical IDs in different states count separately', () => {
     app.run('allInventory = fixture; updateStats(allInventory)');
     assert.equal(String(app.getElement('stores-count').textContent), '2');
 });
+
+test('mobile search scrolls into view once and stays open through a label tap', () => {
+    const app = application();
+    const search = app.getElement('product-search');
+    const dropdown = app.getElement('product-dropdown');
+    const container = app.getElement('product-filter-container');
+    container.append(search, dropdown);
+    const listeners = {};
+    container.addEventListener = (type, listener) => { listeners[type] = listener; };
+    app.context.document.addEventListener = (type, listener) => { listeners[type] = listener; };
+    app.context.window.matchMedia = () => ({ matches: true });
+    let scrolls = 0;
+    search.scrollIntoView = () => { scrolls++; };
+    app.context.fixture = [inventoryItem('VA', 'va-only')];
+    app.run('allInventory = fixture; populateProductSelector(fixture)');
+    const open = () => app.run("handleProductSearch({target: document.getElementById('product-search')})");
+    open();
+    search.value = 'va';
+    open();
+    assert.equal(scrolls, 1);
+
+    // Tapping label text blurs the search field before the checkbox gets focus.
+    listeners.focusout?.({ currentTarget: container, relatedTarget: null });
+    const option = dropdown.querySelector('.product-option');
+    listeners.click({ target: option });
+    assert.equal(dropdown.style.display, 'block');
+    listeners.click({ target: app.getElement('map') });
+    assert.equal(dropdown.style.display, 'none');
+});
