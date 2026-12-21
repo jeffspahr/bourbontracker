@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"slices"
 
 	"github.com/jeffspahr/bourbontracker/pkg/alerts"
+	"github.com/jeffspahr/bourbontracker/pkg/nc/wake"
 	"github.com/jeffspahr/bourbontracker/pkg/tracker"
 )
 
@@ -15,6 +17,7 @@ var (
 	previousNCFile    = flag.String("previous-nc", "", "Path to previous NC inventory JSON")
 	currentVAFile     = flag.String("current-va", "", "Path to current VA inventory JSON")
 	currentNCFile     = flag.String("current-nc", "", "Path to current NC inventory JSON")
+	ncBaseline        = flag.String("baseline-nc-products", "", "Prior NC catalog for the first expanded scan only")
 	subscriptionsFile = flag.String("subscriptions", "", "Path to subscriptions config file")
 	validateOnly      = flag.Bool("validate-config", false, "Validate subscriptions and exit without sending")
 	dryRun            = flag.Bool("dry-run", false, "Print email preview instead of sending")
@@ -39,6 +42,9 @@ func main() {
 
 	// Detect changes
 	changes := alerts.DetectChanges(previous, current)
+	if err := baselineNewNCProducts(changes, previousNC, *ncBaseline); err != nil {
+		log.Printf("Skipping NC arrivals, catalog unavailable: %v", err)
+	}
 
 	log.Printf("Detected %d new items, %d removed items, %d quantity changes",
 		len(changes.NewItems), len(changes.RemovedItems), len(changes.QuantityChanges))
@@ -128,6 +134,24 @@ func main() {
 	}
 
 	log.Println("Alert batch complete")
+}
+
+// A first observation of a newly tracked code says nothing about when it
+// arrived. Preserve real restocks, including codes previously sold out everywhere.
+func baselineNewNCProducts(changes *alerts.ComparisonResult, previousNC []tracker.InventoryItem, path string) error {
+	if path == "" {
+		return nil
+	}
+	catalog, err := wake.ReadCatalog(path)
+	stocked := make(map[string]bool)
+	for _, item := range previousNC {
+		stocked[item.ProductID] = true
+	}
+	changes.NewItems = slices.DeleteFunc(changes.NewItems, func(item tracker.InventoryItem) bool {
+		_, tracked := catalog[item.ProductID]
+		return item.State == "NC" && (err != nil || (!tracked && !stocked[item.ProductID]))
+	})
+	return err
 }
 
 // Compare regions independently so a missing baseline never turns an entire
