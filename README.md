@@ -83,9 +83,13 @@ See Architecture section below for details.
 
 Inspired by https://github.com/misfitlabs/pappytracker
 
-# Convert Product List from a Python Dictionary to JSON
-```python3 dict2json.py |jq > products.json```
-Tested on python3.
+## Update Virginia products
+
+Edit [products.py](products.py) and keep each six-digit product code in quotes so leading zeros survive. From the repository root, regenerate the catalog and commit both files together. The generator rejects duplicate codes. CI checks that its output matches `products.json`.
+
+```bash
+python3 -B dict2json.py > products.json.tmp && mv products.json.tmp products.json
+```
 
 # Generate List of Stores
 ```go run ./cmd/generate-store-list```
