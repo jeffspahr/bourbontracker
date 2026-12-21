@@ -5,6 +5,11 @@ on:
   schedule:
     - cron: '0 */6 * * *' # Every 6 hours
 
+# Keep the catalog, stock and alert baseline in sequence across scheduled and manual runs.
+concurrency:
+  group: inventory-refresh-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   refresh-inventory:
     runs-on: ubuntu-latest
@@ -17,16 +22,8 @@ jobs:
         with:
           go-version: '1.25'
 
-      # NC scraper temporarily disabled - website structure changed
-      # - name: Build NC scraper
-      #   run: go build -o nc-scraper ./cmd/nc-scraper
-      #
-      # - name: Scrape NC product list
-      #   run: ./nc-scraper -output nc-products.json
-      #   timeout-minutes: 5
-
-      - name: Build tracker
-        run: go build -o tracker ./cmd/tracker
+      - name: Build tracker and NC scraper
+        run: go build -o bin/ ./cmd/tracker ./cmd/nc-scraper
 
       - name: Download previous inventory for caching
         uses: dawidd6/action-download-artifact@v28
@@ -35,34 +32,24 @@ jobs:
           branch: main
           workflow_conclusion: success
           name_is_regexp: true
-          name: inventory-.*
-          path: .
+          name: '^inventory-[0-9]+$'
+          path: snapshots
           if_no_artifact_found: warn
+
+      - name: Fetch NC warehouse report
+        # A network or format change must not prevent checking known products.
+        run: ./bin/nc-scraper -output nc-report.json
         continue-on-error: true
 
-      - name: Use most recent inventory if multiple found
-        run: |
-          # If multiple inventory files were downloaded, use the most recent
-          if ls inventory-*/inventory-*.json 1> /dev/null 2>&1; then
-            # Find the most recent inventory directory (highest run number)
-            LATEST=$(ls -d inventory-* | sort -t- -k2 -nr | head -n1)
-            echo "Using cached inventory from $LATEST"
-            # Copy as .previous for alerter comparison
-            cp "$LATEST/inventory-va.json" inventory-va.json.previous 2>/dev/null || echo "No VA inventory cached"
-            cp "$LATEST/inventory-nc.json" inventory-nc.json.previous 2>/dev/null || echo "No NC inventory cached"
-            # The tracker reads the active filename for product freshness.
-            cp "$LATEST/inventory-nc.json" inventory-nc.json 2>/dev/null || echo "No NC cache to restore"
-            ls -lh inventory-*.json* 2>/dev/null || echo "No cached inventory files"
-          else
-            echo "No previous inventory found - will perform full scan"
-          fi
-        continue-on-error: true
+      - name: Restore inventory and merge NC catalogs
+        run: bash scripts/prepare-inventory.sh
 
       - name: Run tracker (VA + Wake County)
-        run: ./tracker -va -wake
+        run: ./bin/tracker -va -wake -nc-products nc-active.json
         timeout-minutes: 60
 
       - name: Checkout subscriptions config
+        if: github.ref == 'refs/heads/main'
         uses: actions/checkout@v7
         with:
           repository: jeffspahr/bourbontracker-subscriptions
@@ -71,13 +58,19 @@ jobs:
         continue-on-error: true
 
       - name: Send allocation alerts
-        if: success()
+        if: success() && github.ref == 'refs/heads/main'
         run: |
           # Only send alerts if we have previous inventory to compare
           if [ -f inventory-va.json.previous ] || [ -f inventory-nc.json.previous ]; then
             if [ -f config/subscriptions.json ]; then
+              baseline=()
+              if [[ -f nc-catalog.json && ! -f nc-catalog.json.previous ]]; then
+                echo "Establishing a baseline for previously untracked NC products"
+                baseline=(-baseline-nc-products nc-products.json)
+              fi
               echo "Detecting changes and sending alerts..."
               go run ./cmd/alerter \
+                "${baseline[@]}" \
                 -previous-va inventory-va.json.previous \
                 -previous-nc inventory-nc.json.previous \
                 -current-va inventory-va.json \
@@ -102,4 +95,5 @@ jobs:
           path: |
             inventory-va.json
             inventory-nc.json
+            nc-catalog.json
           retention-days: 7

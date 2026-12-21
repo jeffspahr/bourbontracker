@@ -30,6 +30,9 @@ jobs:
       - run: go test -race ./...
       - run: node --test test/ui-regression.test.cjs
       - run: python3 test/geocoding_test.py
+      - name: Check Virginia product catalog
+        run: python3 -B dict2json.py | diff -u products.json -
+      - run: bash test/prepare-inventory.sh
       - run: bash test/stage-inventory.sh
 
   build:

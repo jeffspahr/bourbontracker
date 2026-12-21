@@ -2,6 +2,7 @@ products = {
     # 'Basil Hayden\'s 10 Year': '016679',
     'Blade and Bow 22 Year': '016834',
     'Blantons': '016850',
+    'Blantons 375ml': '016845',
     'Blantons Gold Label': '016841',
     'Booker\'s': '016906',
     'Buffalo Trace': '018006',

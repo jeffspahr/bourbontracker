@@ -56,4 +56,4 @@ The bottle, product and store counts reflect the current filters. The timestamp 
 
 Serve only the UI assets, browser configuration and regional inventory files. In Kubernetes, write the JSON files to a shared volume and serve that volume from the web server alongside the UI. The map shows a snapshot. Historical analysis requires a separate data pipeline.
 
-The scheduled inventory workflow uploads artifacts after a successful refresh. The separate Cloudflare Pages workflow publishes the latest successful artifacts on a frontend deployment. A refresh alone does not publish new files to Pages.
+Every successful inventory refresh on `main` triggers a [Cloudflare Pages deployment](cloudflare/DEPLOYMENT.md). Frontend changes and manual deployments also publish the latest successful snapshot. Reload the map after deployment to see the updated stock.

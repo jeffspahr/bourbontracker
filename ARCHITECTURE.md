@@ -89,7 +89,7 @@ type InventoryItem struct {
 - HTML parsing using goquery library
 - Searches by NC product code and validates the matching PLU in the returned HTML.
 - Resolves addresses using the checked-in coordinates for 27 known Wake County stores. The UI lists stores with missing coordinates without placing a marker at zero latitude and longitude.
-- Updates listed products every 24 hours and other listings hourly when the tracker runs. The cache contains positive stock only.
+- Reuses positive stock for up to 24 hours for Listed products and one hour for other listings. A new code or changed listing type forces a lookup at the next refresh.
 - Replaces old stock on a confirmed sellout or explicit no-match response. Unrecognized responses fail the refresh.
 
 ### Future Counties
@@ -208,20 +208,24 @@ type Config struct {
 
 ## Deployment Pipeline
 
-**Inventory Refresh Workflow**:
-1. Runs on schedule (every 6 hours) or manual trigger
-2. Builds and executes the tracker to produce `inventory-va.json` and `inventory-nc.json`
-3. Sends allocation alerts using the previous run’s artifacts
-4. Uploads the latest inventory artifacts for deploys
+### Inventory refresh
 
-**Frontend Deploy Workflow**:
+1. Scheduled runs start every six hours. Manual runs share a queue with scheduled runs on the same branch. The workflow restores one successful `main` artifact for the cache and alert comparisons.
+2. The NC scraper reads the detailed [warehouse table](https://abc2.nc.gov/StoresBoards/Stocks). The preparation script combines previously stocked codes, the bundled `nc-products.json`, the last successful `nc-catalog.json` and the new report, in that order. Later sources override metadata by five-digit NC code. An absent listing or zero warehouse cases cannot establish that Wake stores sold out.
+3. A failed, malformed or unusually short report (under 80% of the bundled code count) produces a warning. The tracker continues with known products. A damaged saved catalog stops the run to avoid silently losing coverage. The tracker uses the merged `nc-active.json` to check Wake stores. Failed store lookups still prevent publication.
+4. On `main`, when a valid warehouse report first expands coverage, the alerter uses `-baseline-nc-products nc-products.json` to suppress initial arrivals for codes outside the bundled catalog and prior NC inventory. Existing restocks, increases and Virginia alerts still use subscriber preferences. A failed report or one that adds no codes leaves this protection in place for the next attempt.
+5. Each successful run archives `inventory-va.json` and `inventory-nc.json` together. After the first expansion, the archive also includes `nc-catalog.json`, even during later warehouse outages. Its presence in the previous snapshot enables regular alerts for subsequent releases.
+
+### Frontend deployment
+
 1. Publishes after a successful inventory refresh on `main`, a frontend change on `main`, or a manual run on `main`.
 2. Serializes deployments and reads the current frontend and latest successful `main` inventory after entering the queue. Both regions must come from one snapshot at least as recent as the triggering refresh. Missing or invalid files stop publication.
 3. Injects the Google Maps API key into `index.html`
-4. Publishes static assets to Cloudflare Pages
+4. Publishes only the staged static assets and both regional snapshots to [Cloudflare Pages](cloudflare/DEPLOYMENT.md). The catalog stays in the refresh artifact.
 
 **Key Files**:
 - `.github/workflows/inventory-refresh.yml`: Inventory refresh + alerts workflow
+- `scripts/prepare-inventory.sh` restores the cache and builds the catalog. Run `bash test/prepare-inventory.sh` with jq to test it offline.
 - `.github/workflows/deploy-cloudflare.yml`: Frontend deploy workflow
 - `scripts/stage-inventory.sh` checks the snapshot number and both regional files before staging them. Run `bash test/stage-inventory.sh` with jq to test it offline.
 - `.github/workflows/main.yml`: Docker build/test CI pipeline

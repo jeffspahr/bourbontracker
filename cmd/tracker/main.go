@@ -178,9 +178,10 @@ func currentWakeInventory(cache []tracker.InventoryItem, codes []string) []track
 
 // getProductsNeedingUpdate determines which NC products need updating
 func getProductsNeedingUpdate(wakeTracker *wake.Tracker, existingInventory []tracker.InventoryItem) []string {
-	// Build map of product ID -> latest timestamp
+	// Only reuse observations made under the current listing. A type change
+	// affects the map, subscriber filters and how long the stock stays fresh.
 	productTimestamps := make(map[string]time.Time)
-	productListingTypes := make(map[string]string)
+	reclassified := make(map[string]bool)
 
 	for _, item := range existingInventory {
 		// Only consider NC Wake County items
@@ -189,9 +190,12 @@ func getProductsNeedingUpdate(wakeTracker *wake.Tracker, existingInventory []tra
 		}
 
 		productID := item.ProductID
+		if item.ListingType != wakeTracker.ListingType(productID) {
+			reclassified[productID] = true
+			continue
+		}
 		if ts, exists := productTimestamps[productID]; !exists || item.Timestamp.After(ts) {
 			productTimestamps[productID] = item.Timestamp
-			productListingTypes[productID] = item.ListingType
 		}
 	}
 
@@ -204,19 +208,17 @@ func getProductsNeedingUpdate(wakeTracker *wake.Tracker, existingInventory []tra
 
 	for _, ncCode := range allProducts {
 		timestamp, exists := productTimestamps[ncCode]
-		if !exists {
-			// Never tracked before, needs update
+		if !exists || reclassified[ncCode] {
 			productsToUpdate = append(productsToUpdate, ncCode)
 			continue
 		}
 
-		listingType := productListingTypes[ncCode]
 		age := now.Sub(timestamp)
 
 		// "Listed" products: update every 24 hours
 		// Other types (Limited, Allocation, Barrel, Christmas): update every hour
 		ttl := time.Hour
-		if listingType == "Listed" {
+		if wakeTracker.ListingType(ncCode) == "Listed" {
 			ttl = 24 * time.Hour
 		}
 		if age < 0 || age >= ttl {
