@@ -215,8 +215,8 @@ type Config struct {
 4. Uploads the latest inventory artifacts for deploys
 
 **Frontend Deploy Workflow**:
-1. Runs on push or manual trigger
-2. Downloads the latest inventory artifacts
+1. Publishes after a successful inventory refresh on `main`, a frontend change on `main`, or a manual run on `main`.
+2. Serializes deployments and reads the current frontend and latest successful `main` inventory after entering the queue. Both regions must come from one snapshot at least as recent as the triggering refresh. Missing or invalid files stop publication.
 3. Injects the Google Maps API key into `index.html`
 4. Publishes static assets to Cloudflare Pages
 

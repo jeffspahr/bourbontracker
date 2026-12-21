@@ -2,13 +2,18 @@ name: Deploy to Cloudflare Pages
 
 on:
   workflow_dispatch: # Manual trigger
+  workflow_run:
+    workflows: ['Refresh Inventory']
+    branches: [main]
+    types: [completed]
   push:
     branches:
       - main
     paths:
       - 'index.html'
       - 'favicon.svg'
-      - 'logo-icon.svg'
+      - 'logo*.svg'
+      - 'social-preview.svg'
       - '.github/workflows/deploy-cloudflare.yml'
 
 permissions:
@@ -17,40 +22,58 @@ permissions:
 
 jobs:
   build-and-deploy:
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
+    concurrency:
+      group: cask-watch-production
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     steps:
+      # Re-read both inputs after queuing so a delayed event cannot roll back the site.
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          ref: refs/heads/main
 
       - name: Download latest inventory artifacts
         uses: dawidd6/action-download-artifact@v28
         with:
           workflow: inventory-refresh.yml
+          branch: main
           workflow_conclusion: success
           name_is_regexp: true
-          name: inventory-.*
-          path: .
+          name: '^inventory-[0-9]+$'
+          path: snapshots
 
-      - name: Use most recent inventory artifact
+      - name: Verify both regions from the same successful refresh
+        shell: bash
+        env:
+          MIN_RUN: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.run_number || 0 }}
         run: |
-          if ls inventory-*/inventory-*.json 1> /dev/null 2>&1; then
-            LATEST=$(ls -d inventory-* | sort -t- -k2 -nr | head -n1)
-            echo "Using inventory from $LATEST"
-            cp "$LATEST/inventory-va.json" inventory-va.json
-            cp "$LATEST/inventory-nc.json" inventory-nc.json
-            ls -lh inventory-*.json
-          else
-            echo "No inventory artifacts found. Run the inventory refresh workflow first."
+          shopt -s nullglob
+          snapshots=(snapshots/inventory-*)
+          if [[ ${#snapshots[@]} != 1 || ${snapshots[0]##*-} -lt $MIN_RUN ]]; then
+            echo "::error::Expected one inventory snapshot from refresh $MIN_RUN or later."
             exit 1
           fi
+          echo "Using inventory from ${snapshots[0]}"
+          mkdir deploy
+          for region in va nc; do
+            file="${snapshots[0]}/inventory-$region.json"
+            jq -se --arg region "$region" '
+              ($region | ascii_upcase) as $state |
+              length == 1 and (.[0] | type == "array" and all(.[]; .["bt.state"] == $state))
+            ' "$file" > /dev/null || { echo "::error::Missing or invalid $file"; exit 1; }
+            cp "$file" deploy/
+          done
 
       - name: Prepare deployment with embedded API key
         run: |
-          mkdir -p deploy
           # Copy static files
-          cp inventory-va.json inventory-nc.json favicon.svg social-preview.svg deploy/
-          cp logo*.svg deploy/
+          cp favicon.svg social-preview.svg logo*.svg deploy/
           # Inject API key directly into index.html (bypasses Cloudflare Access issue)
           sed 's|<script src="config.js".*</script>|<script>const GOOGLE_MAPS_API_KEY = "${{ secrets.GOOGLE_MAPS_API_KEY }}"; loadGoogleMaps();</script>|' index.html > deploy/index.html
           ls -lah deploy/
