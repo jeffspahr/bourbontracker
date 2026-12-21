@@ -32,6 +32,8 @@ MIN_RUN=43 reject 'older snapshot'
 mkdir snapshots/inventory-41
 reject 'multiple snapshots'
 rmdir snapshots/inventory-41
+echo '[{"nc_code":"00026"}]' > "$snapshot/nc-catalog.json"
 MIN_RUN=42 bash "$root/scripts/stage-inventory.sh"
 cmp "$nc" deploy/inventory-nc.json
 cmp "$snapshot/inventory-va.json" deploy/inventory-va.json
+[[ ! -e deploy/nc-catalog.json ]]
