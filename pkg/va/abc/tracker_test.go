@@ -1,12 +1,17 @@
 package abc
 
 import (
+	"context"
+	"errors"
 	"io"
 	"net/http"
 	"os"
 	"reflect"
 	"strings"
 	"testing"
+	"testing/iotest"
+	"testing/synctest"
+	"time"
 
 	"github.com/jeffspahr/bourbontracker/pkg/tracker"
 )
@@ -16,39 +21,151 @@ type stubTransport func(*http.Request) (*http.Response, error)
 func (f stubTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestExhaustedStoreRetriesRejectPartialInventory(t *testing.T) {
-	for _, status := range []int{400, 429, 503} {
-		t.Run(http.StatusText(status), func(t *testing.T) {
-			calls := map[string]int{}
-			stubHTTP(t, func(r *http.Request) (*http.Response, error) {
-				store := r.URL.Query().Get("storeNumbers")
-				calls[store]++
-				if store == "2" {
-					return response(status, "unavailable"), nil
+	for _, tc := range []struct{ status, attempts int }{
+		{400, 1}, {403, 1}, {404, 1}, {429, 5}, {503, 5},
+	} {
+		t.Run(http.StatusText(tc.status), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				calls := map[string]int{}
+				stubHTTP(t, func(r *http.Request) (*http.Response, error) {
+					store := r.URL.Query().Get("storeNumbers")
+					calls[store]++
+					if store == "2" {
+						return response(tc.status, "unavailable"), nil
+					}
+					return response(200, `{"products":[{"productId":"P","storeInfo":{"quantity":7,"storeId":1}}]}`), nil
+				})
+				tr := testTracker([]string{"1", "2", "3"})
+				items, err := tr.Track()
+				if err == nil || items != nil || calls["2"] != tc.attempts || calls["3"] != 0 {
+					t.Fatalf("incomplete inventory accepted: items=%v err=%v calls=%v", items, err, calls)
 				}
-				return response(200, `{"products":[{"productId":"P","storeInfo":{"quantity":7,"storeId":1}}]}`), nil
 			})
-			tr := testTracker([]string{"1", "2", "3"})
-			items, err := tr.Track()
-			if err == nil || items != nil || calls["2"] != 5 || calls["3"] != 0 {
-				t.Fatalf("incomplete inventory accepted: items=%v err=%v calls=%v", items, err, calls)
-			}
 		})
 	}
 }
 
 func TestStoreRecoversWithinRetryBudget(t *testing.T) {
-	calls := 0
-	stubHTTP(t, func(r *http.Request) (*http.Response, error) {
-		calls++
-		if calls == 1 {
-			return response(503, "unavailable"), nil
-		}
-		return response(200, `{"products":[]}`), nil
-	})
-	items, err := testTracker([]string{"1"}).Track()
-	if err != nil || len(items) != 0 || calls != 2 {
-		t.Fatalf("items=%v err=%v calls=%d", items, err, calls)
+	for _, tc := range []struct {
+		name       string
+		status     int
+		header     string
+		networkErr error
+		wait       time.Duration
+	}{
+		{"rate limited", 429, "30", nil, 30 * time.Second},
+		{"service unavailable", 503, "date", nil, 15 * time.Second},
+		{"malformed", 429, "bad", nil, time.Second},
+		{"short delay", 429, "0", nil, time.Second},
+		{"timeout", 0, "", os.ErrDeadlineExceeded, time.Second},
+		{"interrupted", 0, "", io.ErrUnexpectedEOF, time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				var starts []time.Duration
+				stubHTTP(t, func(r *http.Request) (*http.Response, error) {
+					starts = append(starts, time.Since(start))
+					if len(starts) > 1 {
+						return response(200, `{"products":[]}`), nil
+					}
+					if tc.networkErr != nil {
+						return nil, tc.networkErr
+					}
+					resp := response(tc.status, "unavailable")
+					header := tc.header
+					if header == "date" {
+						header = start.Add(tc.wait).UTC().Format(http.TimeFormat)
+					}
+					resp.Header = http.Header{"Retry-After": {header}}
+					return resp, nil
+				})
+				items, err := testTracker([]string{"1"}).Track()
+				if err != nil || len(items) != 0 || !reflect.DeepEqual(starts, []time.Duration{0, tc.wait}) {
+					t.Fatalf("items=%v err=%v starts=%v", items, err, starts)
+				}
+			})
+		})
 	}
+}
+
+func TestBackoffResetsBetweenStores(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		calls := 0
+		stubHTTP(t, func(r *http.Request) (*http.Response, error) {
+			calls++
+			if calls%5 != 0 {
+				return response(503, "unavailable"), nil
+			}
+			return response(200, `{"products":[]}`), nil
+		})
+		tr := testTracker([]string{"1", "2", "3", "4", "5"})
+		tr.config = tracker.DefaultConfig()
+		_, stats, err := tr.TrackWithStats(context.Background())
+		if stats.Requests != 25 || stats.Retries != 20 || stats.Unavailable != 20 || stats.Cooldown != 0 {
+			t.Fatalf("stats=%+v", stats)
+		}
+		// Five independent 1+2+4+8s retry schedules and four 250ms gaps.
+		if err != nil || calls != 25 || time.Since(start) != 76*time.Second {
+			t.Fatalf("calls=%d elapsed=%v err=%v", calls, time.Since(start), err)
+		}
+	})
+}
+
+func TestStoreCooldownStops(t *testing.T) {
+	for _, tc := range []struct {
+		name, header string
+		cancelAfter  time.Duration
+	}{
+		{"beyond deadline", "120", 0},
+		{"overflow", "999999999999999999999", 0},
+		{"canceled", "60", 3 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				if tc.cancelAfter > 0 {
+					time.AfterFunc(tc.cancelAfter, cancel)
+				}
+				start := time.Now()
+				stubHTTP(t, func(r *http.Request) (*http.Response, error) {
+					resp := response(429, "slow down")
+					resp.Header = http.Header{"Retry-After": {tc.header}}
+					// A failed response body must never bypass the header.
+					resp.Body = io.NopCloser(iotest.ErrReader(io.ErrUnexpectedEOF))
+					return resp, nil
+				})
+				items, stats, err := testTracker([]string{"1", "2"}).TrackWithStats(ctx)
+				if err == nil || items != nil || stats.Requests != 1 || stats.Retries != 0 || stats.RateLimited != 1 || stats.Cooldown != tc.cancelAfter || time.Since(start) != tc.cancelAfter {
+					t.Fatalf("items=%v stats=%+v elapsed=%v err=%v", items, stats, time.Since(start), err)
+				}
+				if tc.cancelAfter > 0 && !errors.Is(err, context.Canceled) {
+					t.Fatalf("lost cancellation: %v", err)
+				}
+			})
+		})
+	}
+}
+
+func TestStoreRetriesInterruptedRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		calls := 0
+		stubHTTP(t, func(r *http.Request) (*http.Response, error) {
+			calls++
+			resp := response(200, `{"products":[]}`)
+			if calls == 1 {
+				resp.Body = io.NopCloser(iotest.ErrReader(io.ErrUnexpectedEOF))
+			}
+			return resp, nil
+		})
+		start := time.Now()
+		_, err := testTracker([]string{"1"}).Track()
+		if err != nil || calls != 2 || time.Since(start) != time.Second {
+			t.Fatalf("calls=%d elapsed=%v err=%v", calls, time.Since(start), err)
+		}
+	})
 }
 
 func TestNonexistentStoreDoesNotBlockActiveStores(t *testing.T) {
@@ -121,10 +238,12 @@ func TestNonexistentStoreResponseMustBeExact(t *testing.T) {
 				t.Fatalf("recognized=%v want=%v", got, tc.want)
 			}
 			if !tc.want {
-				stubHTTP(t, func(r *http.Request) (*http.Response, error) { return response(tc.status, tc.body), nil })
-				if items, err := testTracker([]string{"325"}).Track(); err == nil || items != nil {
-					t.Fatalf("unverified store response accepted: items=%v err=%v", items, err)
-				}
+				synctest.Test(t, func(t *testing.T) {
+					stubHTTP(t, func(r *http.Request) (*http.Response, error) { return response(tc.status, tc.body), nil })
+					if items, err := testTracker([]string{"325"}).Track(); err == nil || items != nil {
+						t.Fatalf("unverified store response accepted: items=%v err=%v", items, err)
+					}
+				})
 			}
 		})
 	}
@@ -172,7 +291,7 @@ func stubHTTP(t *testing.T, f stubTransport) {
 }
 
 func testTracker(stores []string) *Tracker {
-	// Zero delay/backoff makes the real retry loop fast in offline tests.
+	// Multi-store timing is tested separately with the production configuration.
 	return &Tracker{config: tracker.Config{MaxRetries: 5}, stores: stores, products: map[string]string{"P": "Fixture"}}
 }
 
