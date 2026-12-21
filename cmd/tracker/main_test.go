@@ -183,6 +183,8 @@ func TestWakeRefreshCLI(t *testing.T) {
 			}
 			writeFile(t, cache, original)
 			writeFile(t, products, `[{"nc_code":"00026","brand_name":"Fixture","listing_type":"Listed"}]`)
+			summary := filepath.Join(dir, "summary.md")
+			t.Setenv("GITHUB_STEP_SUMMARY", summary)
 			cmd := exec.Command(os.Args[0], "-test.run=^TestWakeRefreshCLI$")
 			cmd.Env = append(os.Environ(), "TRACKER_TEST_FAILURE_MODE="+mode, "TRACKER_TEST_CACHE="+cache, "TRACKER_TEST_PRODUCTS="+products)
 			output, err := cmd.CombinedOutput()
@@ -191,6 +193,16 @@ func TestWakeRefreshCLI(t *testing.T) {
 				t.Fatalf("expected failed CLI refresh: err=%v output=%s", err, output)
 			} else if !failed && err != nil {
 				t.Fatalf("expected successful CLI refresh: err=%v output=%s", err, output)
+			}
+			report, readErr := os.ReadFile(summary)
+			if readErr != nil || !strings.Contains(string(report), "NC Wake County ABC") {
+				t.Fatalf("missing Wake summary: %s err=%v", report, readErr)
+			}
+			if mode == "http-error" && !strings.Contains(string(report), "3 requests, 2 retries, 0 HTTP 429, 3 HTTP 503") {
+				t.Fatalf("missing counts for failed refresh: %s", report)
+			}
+			if mode == "recent-empty" && !strings.Contains(string(report), "0 requests, 0 retries") {
+				t.Fatalf("incorrect counts for cached scan: %s", report)
 			}
 			data, err := os.ReadFile(cache)
 			if err != nil {
@@ -272,11 +284,18 @@ func TestNonexistentVAStoreDoesNotBlockWakeCLI(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "nc-products.json"), `[{"nc_code":"00026","brand_name":"Fixture","listing_type":"Listed"}]`)
 	writeFile(t, filepath.Join(dir, "inventory-va.json"), `[{"bt.productId":"P","bt.state":"VA","bt.storeId":"78","bt.quantity":5}]`)
 	writeFile(t, filepath.Join(dir, "inventory-nc.json"), `[{"bt.productId":"00026","bt.state":"NC","bt.county":"Wake","bt.quantity":7,"@timestamp":"2020-01-01T00:00:00Z"}]`)
+	summary := filepath.Join(dir, "summary.md")
+	t.Setenv("GITHUB_STEP_SUMMARY", summary)
 	cmd := exec.Command(os.Args[0], "-test.run=^TestNonexistentVAStoreDoesNotBlockWakeCLI$")
 	cmd.Env = append(os.Environ(), "TRACKER_TEST_MISSING_VA_STORE="+dir)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("refresh failed: err=%v output=%s", err, output)
+	}
+	report, err := os.ReadFile(summary)
+	if err != nil || !strings.Contains(string(report), "VA ABC") || !strings.Contains(string(report), "NC Wake County ABC") ||
+		!strings.Contains(string(report), "2 requests, 0 retries") || strings.Contains(string(report), "Fixture") {
+		t.Fatalf("expected aggregate totals for both regions: %s err=%v", report, err)
 	}
 	vaData, err := os.ReadFile(filepath.Join(dir, "inventory-va.json"))
 	if err != nil {
@@ -359,5 +378,17 @@ func TestInvalidEmptyCacheIsIgnored(t *testing.T) {
 		if got := loadEmptyListed(path); len(got) != 0 {
 			t.Fatalf("reused corrupt cache %s: %v", raw, got)
 		}
+	}
+}
+
+func TestRequestSummaryIncludesElapsedCooldown(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "summary.md")
+	t.Setenv("GITHUB_STEP_SUMMARY", path)
+	reportRequests("VA ABC", tracker.RequestStats{
+		Requests: 381, Retries: 1, RateLimited: 1, Cooldown: 30 * time.Second,
+	}, 150*time.Second)
+	data, err := os.ReadFile(path)
+	if err != nil || !strings.Contains(string(data), "1 HTTP 429, 0 HTTP 503, 30s cooldown, 2m30s elapsed") {
+		t.Fatalf("incorrect summary: %s err=%v", data, err)
 	}
 }

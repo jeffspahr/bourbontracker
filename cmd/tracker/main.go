@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -58,8 +59,9 @@ func main() {
 		fmt.Fprintf(os.Stderr, "  Products: %d\n", len(va.ProductCodes()))
 
 		startTime := time.Now()
-		items, err := va.Track()
+		items, stats, err := va.TrackWithStats(context.Background())
 		duration := time.Since(startTime)
+		reportRequests(va.Name(), stats, duration)
 
 		if err != nil {
 			log.Fatalf("ERROR: %s tracker failed: %v\n", va.Name(), err)
@@ -94,8 +96,9 @@ func main() {
 		fmt.Fprintf(os.Stderr, "  Products: %d (updating %d)\n", len(wakeTracker.ProductCodes()), len(productsToUpdate))
 		fmt.Fprintf(os.Stderr, "  Cached empty Listed products: %d\n", len(reused))
 		startTime := time.Now()
-		items, err := wakeTracker.Track()
+		items, stats, err := wakeTracker.TrackWithStats(context.Background())
 		duration := time.Since(startTime)
+		reportRequests(wakeTracker.Name(), stats, duration)
 
 		if err != nil {
 			log.Fatalf("ERROR: %s tracker failed; cached inventory unchanged: %v", wakeTracker.Name(), err)
@@ -150,6 +153,29 @@ func main() {
 	}
 	if *enableWake {
 		fmt.Fprintf(os.Stderr, "  NC: %d items\n", len(ncInventory))
+	}
+}
+
+// Report even a failed scan before the CLI exits. Keep product data and raw
+// errors out of the job summary. A reporting failure must not affect stock.
+func reportRequests(region string, stats tracker.RequestStats, elapsed time.Duration) {
+	totals := fmt.Sprintf("%d requests, %d retries, %d HTTP 429, %d HTTP 503, %v cooldown, %v elapsed",
+		stats.Requests, stats.Retries, stats.RateLimited, stats.Unavailable,
+		stats.Cooldown.Round(time.Millisecond), elapsed.Round(time.Millisecond))
+	fmt.Fprintf(os.Stderr, "  %s — %s\n", region, totals)
+	path := os.Getenv("GITHUB_STEP_SUMMARY")
+	if path == "" {
+		return
+	}
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0600)
+	if err == nil {
+		_, err = fmt.Fprintf(file, "- **%s** — %s\n", region, totals)
+		if closeErr := file.Close(); err == nil {
+			err = closeErr
+		}
+	}
+	if err != nil {
+		log.Printf("Warning: could not append request totals to the job summary: %v", err)
 	}
 }
 
