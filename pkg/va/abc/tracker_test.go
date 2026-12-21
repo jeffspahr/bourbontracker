@@ -323,3 +323,16 @@ func TestDuplicateStoreNumbers(t *testing.T) {
 		t.Fatal("accepted duplicate stores")
 	}
 }
+
+func TestCancelDuringFinalStore(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stubHTTP(t, func(r *http.Request) (*http.Response, error) {
+		cancel()
+		return response(200, `{"products":[{"productId":"P","storeInfo":{"quantity":7,"storeId":1}}]}`), nil
+	})
+	items, stats, err := testTracker([]string{"1"}).TrackWithStats(ctx)
+	if items != nil || !errors.Is(err, context.Canceled) || stats.Requests != 1 || stats.Retries != 0 {
+		t.Fatalf("items=%v stats=%+v err=%v", items, stats, err)
+	}
+}

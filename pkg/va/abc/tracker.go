@@ -224,9 +224,11 @@ func (t *Tracker) lookupStore(ctx context.Context, client *http.Client, storeID,
 			stats.Retries++
 		}
 		resp, err := client.Do(req)
+		retryStatus := err == nil && tracker.TransientStatus(resp.StatusCode)
+		var data *payloadIn
 		var serverDelay time.Duration
 		var limited bool
-		if err == nil && tracker.TransientStatus(resp.StatusCode) {
+		if retryStatus {
 			resp.Body.Close()
 			limited = resp.StatusCode == http.StatusTooManyRequests
 			if limited {
@@ -236,17 +238,14 @@ func (t *Tracker) lookupStore(ctx context.Context, client *http.Client, storeID,
 			}
 			serverDelay = tracker.RetryAfter(resp.Header.Get("Retry-After"))
 			err = fmt.Errorf("HTTP %d", resp.StatusCode)
-		} else {
-			if err == nil {
-				var data *payloadIn
-				data, err = readStore(resp, storeID)
-				if err == nil {
-					return data, nil
-				}
-			}
-			if !tracker.TransientNetworkError(err) {
-				return nil, err
-			}
+		} else if err == nil {
+			data, err = readStore(resp, storeID)
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err == nil || (!retryStatus && !tracker.TransientNetworkError(err)) {
+			return data, err
 		}
 		if attempt >= t.config.MaxRetries {
 			return nil, fmt.Errorf("failed after %d attempts: %w", attempt, err)
