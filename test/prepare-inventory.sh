@@ -33,6 +33,7 @@ prepare
 cmp inventory-nc.json snapshots/inventory-42/inventory-nc.json
 cmp inventory-nc.json.previous inventory-nc.json
 cmp inventory-va.json.previous snapshots/inventory-42/inventory-va.json
+[[ ! -e inventory-nc.json.empty ]]
 # A first scrape failure cannot mark the next successful expansion as already seen.
 [[ ! -e nc-catalog.json && ! -e nc-catalog.json.previous ]]
 jq -e 'map(.nc_code) == ["00001","00002","00003"]' nc-active.json >/dev/null
@@ -59,7 +60,9 @@ jq -e 'map(.nc_code) == ["00001","00002","00003","00004"] and .[1].listing_type 
 start_run later
 mkdir -p snapshots/inventory-43
 cp ../legacy/snapshots/inventory-42/inventory-*.json ../expansion/nc-catalog.json snapshots/inventory-43/
+echo '{"00002":"2026-12-21T06:00:00Z"}' > snapshots/inventory-43/inventory-nc.json.empty
 prepare
+cmp inventory-nc.json.empty snapshots/inventory-43/inventory-nc.json.empty
 cmp nc-catalog.json.previous ../expansion/nc-catalog.json
 cmp nc-active.json ../expansion/nc-catalog.json
 cmp nc-active.json nc-catalog.json
@@ -76,8 +79,11 @@ prepare
 jq -e 'map(.nc_code) == ["00001","00002","00003","00004","00005"] and .[0].listing_type == "Christmas" and .[1].listing_type == "Allocation"' nc-active.json >/dev/null
 
 start_run cold
+mkdir -p snapshots/inventory-44
+cp ../later/inventory-nc.json.empty snapshots/inventory-44/
 cp ../expansion/nc-report.json .
 prepare
+[[ ! -e inventory-nc.json.empty ]]
 [[ ! -e inventory-nc.json.previous && ! -e inventory-va.json.previous ]]
 jq -e 'map(.nc_code) == ["00001","00002","00004"]' nc-catalog.json >/dev/null
 

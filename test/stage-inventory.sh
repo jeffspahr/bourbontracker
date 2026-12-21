@@ -33,7 +33,8 @@ mkdir snapshots/inventory-41
 reject 'multiple snapshots'
 rmdir snapshots/inventory-41
 echo '[{"nc_code":"00026"}]' > "$snapshot/nc-catalog.json"
+echo '{"00001":"2026-12-21T06:00:00Z"}' > "$snapshot/inventory-nc.json.empty"
 MIN_RUN=42 bash "$root/scripts/stage-inventory.sh"
 cmp "$nc" deploy/inventory-nc.json
 cmp "$snapshot/inventory-va.json" deploy/inventory-va.json
-[[ ! -e deploy/nc-catalog.json ]]
+[[ ! -e deploy/nc-catalog.json && ! -e deploy/inventory-nc.json.empty ]]

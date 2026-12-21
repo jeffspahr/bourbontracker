@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -63,7 +64,7 @@ func TestProductFreshnessSelection(t *testing.T) {
 			if tc.cached != "" {
 				existing = []tracker.InventoryItem{{ProductID: "00026", State: "NC", County: "Wake", ListingType: tc.cached, Timestamp: time.Now().Add(-tc.age)}}
 			}
-			if got := getProductsNeedingUpdate(tr, existing); (len(got) > 0) != tc.update {
+			if got, _ := selectWakeProducts(tr, existing, nil, time.Now()); (len(got) > 0) != tc.update {
 				t.Fatalf("selection=%v expected update=%v", got, tc.update)
 			}
 		})
@@ -81,7 +82,7 @@ func TestMixedWakeListingsRefreshEntireProduct(t *testing.T) {
 		{ProductID: "00026", State: "NC", County: "Wake", StoreID: "A", ListingType: "Allocation", Timestamp: time.Now()},
 		{ProductID: "00026", State: "NC", County: "Wake", StoreID: "B", ListingType: "Listed", Timestamp: time.Now()},
 	}
-	if got := getProductsNeedingUpdate(tr, items); !reflect.DeepEqual(got, []string{"00026"}) {
+	if got, _ := selectWakeProducts(tr, items, nil, time.Now()); !reflect.DeepEqual(got, []string{"00026"}) {
 		t.Fatalf("kept stale listings for one store: %v", got)
 	}
 }
@@ -151,7 +152,7 @@ func TestWakeRefreshCLI(t *testing.T) {
 		*ncProductsFile = os.Getenv("TRACKER_TEST_PRODUCTS")
 		http.DefaultTransport = stubTransport(func(r *http.Request) (*http.Response, error) {
 			status := 503
-			if mode == "unknown-html" {
+			if mode == "unknown-html" || mode == "recent-empty" {
 				status = 200
 			}
 			body := "<html>Maintenance</html>"
@@ -165,13 +166,20 @@ func TestWakeRefreshCLI(t *testing.T) {
 		main()
 		return
 	}
-	for _, mode := range []string{"http-error", "unknown-html", "zero-stock", "fresh-cache"} {
+	for _, mode := range []string{"http-error", "unknown-html", "zero-stock", "fresh-cache", "recent-empty"} {
 		t.Run(mode, func(t *testing.T) {
 			dir := t.TempDir()
 			cache, products := filepath.Join(dir, "inventory-nc.json"), filepath.Join(dir, "products.json")
 			original := `[{"bt.productId":"00026","bt.state":"NC","bt.county":"Wake","bt.listingType":"Listed","bt.quantity":7,"@timestamp":"2020-01-01T00:00:00Z"}]`
 			if mode == "fresh-cache" {
 				original = strings.Replace(original, "2020-01-01T00:00:00Z", time.Now().UTC().Format(time.RFC3339), 1)
+			}
+			empty := `{"00026":"` + time.Now().UTC().Add(-6*time.Hour).Format(time.RFC3339) + `"}`
+			if mode == "recent-empty" {
+				original = "[]"
+			}
+			if mode != "zero-stock" {
+				writeFile(t, cache+".empty", empty)
 			}
 			writeFile(t, cache, original)
 			writeFile(t, products, `[{"nc_code":"00026","brand_name":"Fixture","listing_type":"Listed"}]`)
@@ -194,7 +202,26 @@ func TestWakeRefreshCLI(t *testing.T) {
 			if mode == "zero-stock" && string(data) != "[]" {
 				t.Fatalf("successful zero stock retained cached rows: %s", data)
 			}
+			metadata, err := os.ReadFile(cache + ".empty")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (failed || mode == "recent-empty") && string(metadata) != empty {
+				t.Fatalf("renewed or overwrote previous empty result: %s", metadata)
+			}
+			if mode == "recent-empty" && (string(data) != "[]" || !strings.Contains(string(output), "No products need updating")) {
+				t.Fatalf("recent empty triggered another request: %s", output)
+			}
+			if mode == "zero-stock" {
+				var saved map[string]time.Time
+				if err := json.Unmarshal(metadata, &saved); err != nil || len(saved) != 1 || time.Since(saved["00026"]) > time.Minute {
+					t.Fatalf("did not cache confirmed zero: %s (%v)", metadata, err)
+				}
+			}
 			if mode == "fresh-cache" {
+				if string(metadata) != "{}" {
+					t.Fatalf("kept a conflicting empty result: %s", metadata)
+				}
 				var before, after []tracker.InventoryItem
 				if err := json.Unmarshal([]byte(original), &before); err != nil {
 					t.Fatal(err)
@@ -279,5 +306,58 @@ func TestCurrentWakeInventoryDropsRetiredProducts(t *testing.T) {
 	}
 	if got := currentWakeInventory(cache, []string{"active"}); len(got) != 1 || got[0].ProductID != "active" || got[0].State != "NC" {
 		t.Fatalf("unexpected cache contents: %+v", got)
+	}
+}
+
+func TestEmptyWakeSelection(t *testing.T) {
+	now := time.Now()
+	path := filepath.Join(t.TempDir(), "products.json")
+	writeFile(t, path, `[
+		{"nc_code":"00001","listing_type":"Listed"},
+		{"nc_code":"00002","listing_type":"Listed"},
+		{"nc_code":"00003","listing_type":"Listed"},
+		{"nc_code":"00004","listing_type":"Listed"},
+		{"nc_code":"00005","listing_type":"Listed"},
+		{"nc_code":"00006","listing_type":"Allocation"},
+		{"nc_code":"00007","listing_type":"Limited"},
+		{"nc_code":"00008","listing_type":"Barrel"},
+		{"nc_code":"00009","listing_type":"Christmas"},
+		{"nc_code":"00010","listing_type":"Listed"}
+	]`)
+	tr, err := wake.New(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	empty := map[string]time.Time{"retired": now}
+	for _, code := range tr.ProductCodes() {
+		empty[code] = now
+	}
+	empty["00001"] = now.Add(-6 * time.Hour)
+	empty["00002"] = now.Add(-8 * time.Hour)
+	empty["00003"] = now.Add(time.Second)
+	delete(empty, "00010") // brand new code
+	items := []tracker.InventoryItem{
+		{State: "NC", County: "Wake", ProductID: "00004", ListingType: "Listed", Timestamp: now.Add(-25 * time.Hour)},
+		{State: "NC", County: "Wake", ProductID: "00005", ListingType: "Limited", Timestamp: now},
+	}
+	updates, reused := selectWakeProducts(tr, items, empty, now)
+	slices.Sort(updates)
+	if !slices.Equal(updates, []string{"00002", "00003", "00004", "00005", "00006", "00007", "00008", "00009", "00010"}) ||
+		!reflect.DeepEqual(reused, map[string]time.Time{"00001": empty["00001"]}) {
+		t.Fatalf("updates=%v reused=%v", updates, reused)
+	}
+	updates, reused = selectWakeProducts(tr, nil, reused, now.Add(2*time.Hour))
+	if len(updates) != 10 || len(reused) != 0 {
+		t.Fatalf("extended freshness: updates=%v reused=%v", updates, reused)
+	}
+}
+
+func TestInvalidEmptyCacheIsIgnored(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "inventory-nc.json.empty")
+	for _, raw := range []string{`null`, `[]`, `{`, `{"00026":"2026-12-21T00:00:00Z","00027":"unknown"}`} {
+		writeFile(t, path, raw)
+		if got := loadEmptyListed(path); len(got) != 0 {
+			t.Fatalf("reused corrupt cache %s: %v", raw, got)
+		}
 	}
 }

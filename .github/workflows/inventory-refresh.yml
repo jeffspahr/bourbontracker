@@ -117,5 +117,6 @@ jobs:
           path: |
             inventory-va.json
             inventory-nc.json
+            inventory-nc.json.empty
             nc-catalog.json
           retention-days: 7
