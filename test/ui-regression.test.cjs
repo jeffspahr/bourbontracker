@@ -13,7 +13,10 @@ assert.ok(script, 'The page contains its inventory application script');
 class Element {
     constructor(tagName = 'div') {
         this.tagName = tagName.toUpperCase();
-        this.style = {};
+        this.style = {
+            setProperty(name, value) { this[name] = value; },
+            removeProperty(name) { delete this[name]; }
+        };
         this.dataset = {};
         this.attributes = new Map();
         this.children = [];
@@ -241,6 +244,56 @@ test('mobile search scrolls into view once and stays open through a label tap', 
     listeners.click({ target: option });
     assert.equal(dropdown.style.display, 'block');
     listeners.click({ target: app.getElement('map') });
+    assert.equal(dropdown.style.display, 'none');
+});
+
+test('an open picker follows the keyboard and keeps its place until the query changes', async () => {
+    const app = application(async () => response([inventoryItem('VA', 'one'), inventoryItem('VA', 'two')]));
+    const search = app.getElement('product-search');
+    const dropdown = app.getElement('product-dropdown');
+    const viewport = Object.assign(new EventTarget(), { height: 667, offsetTop: 0 });
+    app.context.window.visualViewport = viewport;
+    app.context.window.innerWidth = 375;
+    app.context.window.matchMedia = () => ({ matches: true });
+    let frame, alignments = 0;
+    app.context.window.requestAnimationFrame = callback => { frame = callback; };
+    search.scrollIntoView = () => { alignments++; };
+    dropdown.getBoundingClientRect = () => ({ top: 88 });
+    await app.run('loadInventory()');
+
+    const tap = () => app.run("handleProductSearch({type:'click', target:document.getElementById('product-search')})");
+    tap();
+    const option = dropdown.querySelector('.product-option');
+    dropdown.scrollTop = 240;
+    viewport.height = 315;
+    viewport.dispatchEvent(new Event('resize'));
+    frame();
+    const height = () => parseInt(dropdown.style['--picker-space'], 10);
+    assert.ok(height() > 150 && 88 + height() <= viewport.height);
+    viewport.offsetTop = 24;
+    const oldHeight = height();
+    viewport.dispatchEvent(new Event('scroll'));
+    frame();
+    assert.equal(height(), oldHeight + 24);
+    tap();
+    assert.equal(alignments, 1);
+    app.context.window.innerWidth = 667;
+    viewport.height = 187;
+    viewport.dispatchEvent(new Event('resize'));
+    frame();
+    assert.equal(alignments, 2, 'rotation realigns the field');
+    assert.equal(dropdown.scrollTop, 240);
+    assert.equal(dropdown.querySelector('.product-option'), option);
+
+    search.value = 'two';
+    app.run("handleProductSearch({type:'input', target:document.getElementById('product-search')})");
+    assert.equal(dropdown.scrollTop, 0);
+    assert.equal(dropdown.querySelectorAll('.product-option').length, 1);
+    viewport.height = 667;
+    viewport.dispatchEvent(new Event('resize'));
+    app.run('closeDropdown()');
+    frame();
+    assert.equal(dropdown.style['--picker-space'], undefined);
     assert.equal(dropdown.style.display, 'none');
 });
 

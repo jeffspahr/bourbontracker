@@ -42,3 +42,15 @@ Google Maps rejected the local configuration, so live tiles and marker popups we
 - The latest observation time is computed once per load. The product picker releases its options when closed, and a store renders products in batches of 50 on demand.
 
 Run `node --test test/ui-regression.test.cjs` for the dependency-free checks. Chromium and WebKit fixture checks covered eight sizes from 320×568 to 1440×900, including landscape and missing-map recovery. Large-catalog checks used 47,853 inventory rows. Browser emulation used a Maps test double for marker interactions. A physical-device keyboard and live Google tiles remain unverified.
+
+### Mobile keyboard checks
+
+With the product picker open, the list uses the space above the keyboard. Done sits beside the search field. Repeated taps in the field preserve the current rows and scroll position. A new query starts at the first match.
+
+Chromium and WebKit passed these checks with simulated keyboard resize and pan events, including a 375×667 layout with 315 pixels visible. To repeat on a phone, use a region with enough products to scroll.
+
+1. Open Products, scroll to the last option and tap its name as the keyboard closes. Confirm the selected chip matches the tapped row.
+2. Tap back into the search field without typing. Check that the list stays in place. Type a new query and check that results start at the top.
+3. Rotate with the keyboard open. Confirm the field, Done button and last result remain reachable. Swipe past the end of the list and check that the page scrolls.
+
+[Portrait picker](../screenshots/mobile-picker.png) · [Last option in landscape](../screenshots/mobile-picker-landscape.png)

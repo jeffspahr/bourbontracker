@@ -151,7 +151,7 @@
             left: 0;
             right: 0;
             max-height: min(440px, 50vh);
-            max-height: min(440px, 50dvh);
+            max-height: min(440px, max(160px, 50dvh), var(--picker-space, 100dvh));
             scroll-padding: 68px 0 12px;
             overflow-y: auto;
             background: white;
@@ -533,18 +533,28 @@
             #listing-filter { flex: 1 1 170px; }
             #product-filter { flex: 1 1 100%; }
             .filter-buttons .filter-btn { flex: 1; padding-inline: 6px; }
-            #product-dropdown { max-height: min(360px, 45dvh); }
+            #product-dropdown { max-height: min(360px, max(160px, 45dvh), var(--picker-space, 100dvh)); }
             #selected-products { max-height: 104px; }
             #map-container { min-height: 360px; flex-basis: 360px; }
         }
 
         @media (max-width: 768px), (max-height: 500px), (pointer: coarse) {
             #product-search { scroll-margin-top: 36px; }
+            /* Keep Done beside the search so a keyboard resize never moves rows under a tap. */
+            .picker-open #product-search { width: calc(100% - 5rem); }
             #product-dropdown {
-                position: relative;
-                top: auto;
+                position: static;
                 margin-top: 6px;
+                scroll-padding: 4px;
             }
+            .dropdown-header { position: static; padding: 4px 10px; }
+            .dropdown-done-btn {
+                position: absolute;
+                right: 0;
+                top: 1px;
+                width: 4.5rem;
+            }
+            .product-option { padding-block: 8px; }
         }
 
         @media (max-height: 500px) {
@@ -896,10 +906,16 @@
             if (!searchInput.hasAttribute('data-initialized')) {
                 searchInput.addEventListener('input', handleProductSearch);
                 searchInput.addEventListener('click', handleProductSearch);
+                // Let a tap finish before keyboard dismissal expands the scrolled list.
+                const scheduleFit = () => window.requestAnimationFrame(fitProductDropdown);
+                window.visualViewport?.addEventListener('resize', scheduleFit);
+                window.visualViewport?.addEventListener('scroll', scheduleFit);
                 searchInput.addEventListener('keydown', (event) => {
                     if (event.key === 'ArrowDown') {
                         event.preventDefault();
-                        handleProductSearch({ target: searchInput });
+                        if (document.getElementById('product-dropdown').style.display !== 'block') {
+                            handleProductSearch({ target: searchInput });
+                        }
                         const firstOption = document.querySelector('#product-dropdown input')
                             || document.querySelector('#product-dropdown button');
                         firstOption?.focus();
@@ -998,16 +1014,59 @@
             search.placeholder = count ? `Search ${count.toLocaleString()} product${count === 1 ? '' : 's'}…` : 'No products available';
         }
 
+        const inlinePicker = '(max-width: 768px), (max-height: 500px), (pointer: coarse)';
+        let pickerLayoutWidth = 0;
+
+        function fitProductDropdown() {
+            const dropdown = document.getElementById('product-dropdown');
+            if (dropdown.style.display !== 'block') return;
+
+            if (!window.matchMedia(inlinePicker).matches) {
+                pickerLayoutWidth = 0;
+                dropdown.style.removeProperty('--picker-space');
+                return;
+            }
+
+            const search = document.getElementById('product-search');
+            // Align once on opening or rotation, never on ordinary typing or page scrolls.
+            if (pickerLayoutWidth !== window.innerWidth) {
+                pickerLayoutWidth = window.innerWidth;
+                dropdown.style.removeProperty('--picker-space');
+                search.scrollIntoView({ block: 'start' });
+            }
+
+            // The software keyboard can shrink only the visual viewport, leaving dvh unchanged.
+            const viewport = window.visualViewport;
+            if (!viewport) return;
+            if (viewport.offsetTop > 0 && document.activeElement === search && viewport.scale === 1) {
+                const searchTop = search.getBoundingClientRect().top;
+                if (searchTop >= 0 && searchTop < viewport.offsetTop) {
+                    window.scrollBy(0, Math.floor(searchTop - viewport.offsetTop - 4));
+                }
+            }
+            const top = Math.max(0, dropdown.getBoundingClientRect().top - viewport.offsetTop);
+            const space = Math.max(80, Math.floor(viewport.height - top - 4));
+            dropdown.style.setProperty('--picker-space', space + 'px');
+        }
+
         function closeDropdown(restoreFocus = false) {
             const dropdown = document.getElementById('product-dropdown');
             const search = document.getElementById('product-search');
             if (restoreFocus && dropdown.contains(document.activeElement)) search.focus();
             dropdown.style.display = 'none';
+            pickerLayoutWidth = 0;
+            dropdown.style.removeProperty('--picker-space');
+            document.getElementById('product-filter-container').classList.remove('picker-open');
             dropdown.replaceChildren();
         }
 
         function handleProductSearch(e) {
             const dropdown = document.getElementById('product-dropdown');
+            const opening = dropdown.style.display !== 'block';
+            if (!opening && e.type === 'click') {
+                fitProductDropdown();
+                return;
+            }
             const filtered = matchingProducts();
             updateSelectButton(filtered.length);
 
@@ -1070,11 +1129,10 @@
                 empty.textContent = 'No matching products. Try another name or product ID.';
                 dropdown.appendChild(empty);
             }
-            const opening = dropdown.style.display !== 'block';
             dropdown.style.display = 'block';
-            if (opening && window.matchMedia('(max-width: 768px), (max-height: 500px), (pointer: coarse)').matches) {
-                // Leave room for results above the on-screen keyboard.
-                e.target.scrollIntoView({ block: 'start' });
+            if (opening) {
+                document.getElementById('product-filter-container').classList.add('picker-open');
+                fitProductDropdown();
             }
         }
 
