@@ -134,7 +134,14 @@ func writeInventory(output inventoryOutput) error {
 	if output.items == nil {
 		output.items = []tracker.InventoryItem{}
 	}
-	inventoryJSON, err := json.MarshalIndent(output.items, "", "  ")
+	// Leave room for Wake history under the Pages asset size limit.
+	var inventoryJSON []byte
+	var err error
+	if output.label == "NC" {
+		inventoryJSON, err = json.Marshal(output.items)
+	} else {
+		inventoryJSON, err = json.MarshalIndent(output.items, "", "  ")
+	}
 	if err != nil {
 		return err
 	}
@@ -237,20 +244,49 @@ func mergeInventory(existing, new []tracker.InventoryItem, refreshedProducts []s
 		updatedProducts[code] = true
 	}
 
+	type stockKey struct{ product, store string }
+	previous := make(map[stockKey]tracker.InventoryItem)
 	// Allocate only for retained items, without summing input lengths or
 	// reserving space for records that will be discarded.
 	merged := make([]tracker.InventoryItem, 0)
 	for _, item := range existing {
 		// Skip NC items that were updated
 		if item.State == "NC" && item.County == "Wake" && updatedProducts[item.ProductID] {
+			previous[stockKey{item.ProductID, item.StoreID}] = item
 			continue
 		}
 		// Keep VA items and NC items that weren't updated
 		merged = append(merged, item)
 	}
 
-	// Add all new items
-	merged = append(merged, new...)
+	for _, item := range new {
+		prior, ok := previous[stockKey{item.ProductID, item.StoreID}]
+		if ok && item.State == "NC" && item.County == "Wake" && item.ListingType == prior.ListingType {
+			recordWakeHistory(&item, prior)
+		}
+		merged = append(merged, item)
+	}
 
 	return merged
+}
+
+// A missing store row is not an observed zero. Compare only consecutive
+// successful observations and break the chain after a missed refresh window.
+func recordWakeHistory(item *tracker.InventoryItem, prior tracker.InventoryItem) {
+	maxGap := 24 * time.Hour
+	if item.ListingType == "Listed" {
+		maxGap = 48 * time.Hour // Listed products have a 24-hour cache.
+	}
+	gap := item.Timestamp.Sub(prior.Timestamp)
+	if prior.Timestamp.IsZero() || gap <= 0 || gap > maxGap {
+		return
+	}
+	if prior.Quantity != item.Quantity {
+		item.PreviousQuantity = prior.Quantity
+		return
+	}
+	item.UnchangedSince = prior.Timestamp.Unix()
+	if prior.UnchangedSince > 0 && prior.UnchangedSince < item.UnchangedSince {
+		item.UnchangedSince = prior.UnchangedSince
+	}
 }

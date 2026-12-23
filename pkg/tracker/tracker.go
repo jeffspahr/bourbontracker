@@ -9,18 +9,20 @@ import (
 
 // InventoryItem represents a single bourbon product at a specific store location
 type InventoryItem struct {
-	Timestamp   time.Time `json:"@timestamp"`
-	ProductName string    `json:"bt.productName"`
-	ProductID   string    `json:"bt.productId"`
-	Location    Location  `json:"geo.location"`
-	PriceCents  int       `json:"bt.priceCents,omitempty"` // USD per bottle, zero when unavailable
-	PriceMonth  string    `json:"bt.priceMonth,omitempty"` // YYYY-MM for dated list prices
-	Quantity    int       `json:"bt.quantity"`
-	StoreID     string    `json:"bt.storeId"`
-	StoreURL    string    `json:"bt.storeurl"`
-	State       string    `json:"bt.state"`       // VA, NC, etc.
-	County      string    `json:"bt.county"`      // For NC counties
-	ListingType string    `json:"bt.listingType"` // Listed, Limited, Allocation, Barrel, Christmas
+	Timestamp        time.Time `json:"@timestamp"`
+	ProductName      string    `json:"bt.productName"`
+	ProductID        string    `json:"bt.productId"`
+	Location         Location  `json:"geo.location"`
+	PriceCents       int       `json:"bt.priceCents,omitempty"` // USD per bottle, zero when unavailable
+	PriceMonth       string    `json:"bt.priceMonth,omitempty"` // YYYY-MM for dated list prices
+	Quantity         int       `json:"bt.quantity"`
+	UnchangedSince   int64     `json:"bt.unchangedSince,omitempty"`   // Unix seconds, Wake only
+	PreviousQuantity int       `json:"bt.previousQuantity,omitempty"` // Last observed count when it changed
+	StoreID          string    `json:"bt.storeId"`
+	StoreURL         string    `json:"bt.storeurl"`
+	State            string    `json:"bt.state"`       // VA, NC, etc.
+	County           string    `json:"bt.county"`      // For NC counties
+	ListingType      string    `json:"bt.listingType"` // Listed, Limited, Allocation, Barrel, Christmas
 }
 
 var pricePattern = regexp.MustCompile(`^\$?([0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.([0-9]{1,2}))?(?: USD)?$`)

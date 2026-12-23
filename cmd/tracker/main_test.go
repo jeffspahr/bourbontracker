@@ -281,3 +281,54 @@ func TestCurrentWakeInventoryDropsRetiredProducts(t *testing.T) {
 		t.Fatalf("unexpected cache contents: %+v", got)
 	}
 }
+
+func TestWakeHistory(t *testing.T) {
+	start := time.Date(2026, 12, 21, 18, 0, 0, 0, time.UTC)
+	row := tracker.InventoryItem{State: "NC", County: "Wake", ProductID: "20595", StoreID: "Cary", ListingType: "Allocation", Quantity: 3, Timestamp: start}
+	refresh := func(old, next tracker.InventoryItem) tracker.InventoryItem {
+		t.Helper()
+		got := mergeInventory([]tracker.InventoryItem{old}, []tracker.InventoryItem{next}, []string{old.ProductID})
+		return got[len(got)-1]
+	}
+	next := row
+	for i := 1; i <= 4; i++ {
+		next.Timestamp = start.Add(time.Duration(i) * 12 * time.Hour)
+		row = refresh(row, next)
+		if row.UnchangedSince != start.Unix() || row.PreviousQuantity != 0 {
+			t.Fatal(row)
+		}
+	}
+	if cached := mergeInventory([]tracker.InventoryItem{row}, nil, nil)[0]; cached != row {
+		t.Fatal(cached)
+	}
+	next.Timestamp = row.Timestamp.Add(6 * time.Hour)
+	next.Quantity = 1
+	changed := refresh(row, next)
+	if changed.PreviousQuantity != 3 || changed.UnchangedSince != 0 {
+		t.Fatal(changed)
+	}
+	next.Timestamp = changed.Timestamp.Add(6 * time.Hour)
+	if got := refresh(changed, next); got.UnchangedSince != changed.Timestamp.Unix() || got.PreviousQuantity != 0 {
+		t.Fatal(got)
+	}
+	for _, mutate := range []func(*tracker.InventoryItem){
+		func(i *tracker.InventoryItem) { i.StoreID = "Apex" },
+		func(i *tracker.InventoryItem) { i.ProductID = "99999" },
+		func(i *tracker.InventoryItem) { i.ListingType = "Listed" },
+		func(i *tracker.InventoryItem) { i.Timestamp = row.Timestamp.Add(25 * time.Hour) },
+		func(i *tracker.InventoryItem) { i.Timestamp = row.Timestamp.Add(-time.Hour) },
+	} {
+		other := next
+		mutate(&other)
+		if got := refresh(row, other); got != other {
+			t.Fatal(got)
+		}
+	}
+	row.ListingType = "Listed"
+	next = row
+	next.UnchangedSince = 0
+	next.Timestamp = row.Timestamp.Add(30 * time.Hour)
+	if got := refresh(row, next); got.UnchangedSince != start.Unix() {
+		t.Fatal(got)
+	}
+}

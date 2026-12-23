@@ -60,4 +60,4 @@ jobs:
             inventory-va.json
             inventory-nc.json
             nc-catalog.json
-          retention-days: 7
+          retention-days: 90

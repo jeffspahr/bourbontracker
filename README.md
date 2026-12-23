@@ -33,6 +33,22 @@ The product picker shows a price when all matching stores report the same amount
 
 Inventory JSON uses optional integer `bt.priceCents` and, for dated list prices, `bt.priceMonth` in `YYYY-MM` format. Older snapshots remain usable.
 
+### Rare bottles in Wake
+
+Choose **North Carolina (Wake) → Wake filter → Rare bottles** to combine Allocation and Limited with curated specialty whiskeys sold under other classifications. The picker and store details show the original listing type. The regular Listed filter still includes these products.
+
+The curated list uses exact NC product codes in `rareWakeCodes` in `index.html`. Add new vintages and sizes explicitly after checking the Wake product name. The list includes regional editions, unusual finishes and select age statements. It does not measure scarcity or confirm shelf availability.
+
+### Wake shelf confidence
+
+Expand a store in the list or open a map marker to see the reason beside each Wake product. The [Wake ABC feed](https://wakeabc.com/search-our-inventory/) can include pending orders and deliveries. No rating confirms a bottle is available or reserved.
+
+- **Moderate** means the reported count increased since the previous check.
+- **Low** means the check is overdue (36 hours for Listed, 12 hours otherwise), or a small count fell or stayed unchanged for at least 36 hours. A small count means up to five bottles for Allocation and two for other listings.
+- **Unknown** covers first observations, insufficient history and other ambiguous changes.
+
+The tracker compares each product code and store address with the previous successful snapshot. Cached rows keep their original timestamps. A missing row, listing change or gap over 24 hours (48 for Listed) resets the comparison. These are conservative heuristics. The app never hides stock based on confidence.
+
 ## Visualization Options
 
 ### Option 1: Google Maps (Simple, Recommended)

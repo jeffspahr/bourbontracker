@@ -545,6 +545,12 @@
             font-size: 13px;
             font-weight: 400;
         }
+        .info-detail .availability, #store-list .availability {
+            font-weight: 600;
+            color: #526570;
+        }
+        .info-detail .availability.low, #store-list .availability.low { color: #984009; }
+        .info-detail .availability.moderate, #store-list .availability.moderate { color: #146258; }
         .skip-link {
             position: fixed;
             top: 8px;
@@ -783,9 +789,10 @@
         </div>
 
         <div id="listing-filter" class="filter-group" hidden>
-            <label for="listing-select">Listing Type:</label>
+            <label for="listing-select">Wake filter:</label>
             <select name="listing" id="listing-select" onchange="filterByListing()">
                 <option value="all">All Types</option>
+                <option value="rare">Rare bottles</option>
                 <option value="Limited">Limited</option>
                 <option value="Allocation">Allocation</option>
                 <option value="Listed">Listed</option>
@@ -1263,9 +1270,30 @@
             return `${count.toLocaleString()} ${count === 1 ? 'match' : 'matches'} · ${(draftProducts ?? selectedProducts).size.toLocaleString()} selected`;
         }
 
+        // Supplemental Wake picks by exact NC code. Keep standard expressions and
+        // other sizes out even when their names overlap a special release.
+        const rareWakeCodes = new Set([
+            '18023', '17113', '18059', '22696', // Woodford Double Double, Super Seasoned, Batch Proof, Double Oaked Rye
+            '17639', '27242', // Jack Daniel's American Single Malt and Single Barrel Heritage
+            '17021', '17022', '17139', // Barrell New Year 2027, Sweet Peat 22, Decade 2
+            '17345', '17644', '17645', '17899', // Heaven Hill Grain to Glass
+            '17110', '17741', // Old Forester King Ranch and Single Barrel Rye Barrel Proof
+            '17380', '17710', // Remus Lou Gehrig Reserve and Repeal Reserve IX
+            '17100', '17291', '17351', // MGP 10, Yellowstone LE 2026, Blade & Bow Solera 12
+            '17687', '17738', '18198', // Maker's NC, Angel's Envy BiB Cask Strength, Grizzly Beast
+            '18388', '18786', '18917', // High West BiB Rye, Penelope Toasted Rye, Old Charter Finest Oak
+            '19358', '17720', '17969' // Widow Jane Lucky 13, Knob Creek 12, Wild Turkey 101 8
+        ]);
+
+        function matchesWakeListing(item) {
+            if (item['bt.state'] !== 'NC') return false;
+            const type = item['bt.listingType'];
+            if (selectedListing !== 'rare') return type === selectedListing;
+            return type === 'Allocation' || type === 'Limited' || rareWakeCodes.has(item['bt.productId']);
+        }
+
         function updateProductList() {
-            listingInventory = selectedListing === 'all' ? allInventory :
-                allInventory.filter(item => item['bt.listingType'] === selectedListing);
+            listingInventory = selectedListing === 'all' ? allInventory : allInventory.filter(matchesWakeListing);
 
             allProducts = Object.create(null);
             for (const item of listingInventory) {
@@ -1273,7 +1301,7 @@
                 const name = item['bt.productName'];
                 const id = item['bt.productId'];
                 const info = allProducts[key] ??= {
-                    name, id, state: item['bt.state'], search: searchTerm(name),
+                    name, id, state: item['bt.state'], listing: item['bt.listingType'], search: searchTerm(name),
                     count: 0, quantity: 0, priceCents: item['bt.priceCents'], priceMonth: item['bt.priceMonth']
                 };
                 // Only advertise one picker price when every store agrees.
@@ -1450,7 +1478,8 @@
                     label.appendChild(amount);
                 }
                 const details = document.createElement('small');
-                details.textContent = `${info.state} ${info.id} · ${info.quantity.toLocaleString()} bottle${info.quantity === 1 ? '' : 's'} at ${info.count} store${info.count === 1 ? '' : 's'}`;
+                const category = selectedListing === 'rare' ? ` · ${info.listing || 'Curated'}` : '';
+                details.textContent = `${info.state} ${info.id}${category} · ${info.quantity.toLocaleString()} bottle${info.quantity === 1 ? '' : 's'} at ${info.count} store${info.count === 1 ? '' : 's'}`;
                 label.appendChild(details);
 
                 option.appendChild(checkbox);
@@ -1806,6 +1835,36 @@
             return link;
         }
 
+        // Wake reports counts, including possible pending orders. No signal verifies a shelf.
+        function wakeConfidence(item, now = Date.now()) {
+            const checked = Date.parse(item['@timestamp']);
+            const unknown = { level: 'unknown', reason: 'No recent comparison' };
+            if (!Number.isFinite(checked) || checked > now) return unknown;
+            const hour = 3600000;
+            const listed = item['bt.listingType'] === 'Listed';
+            if (now - checked >= (listed ? 36 : 12) * hour) {
+                return { level: 'low', reason: 'Update overdue' };
+            }
+
+            const scarce = item['bt.quantity'] <= (item['bt.listingType'] === 'Allocation' ? 5 : 2);
+            const since = item['bt.unchangedSince'];
+            if (Number.isSafeInteger(since) && since > 0 && since * 1000 <= checked) {
+                const hours = Math.floor((checked - since * 1000) / hour);
+                const duration = hours >= 48 ? Math.floor(hours / 24) + 'd' : hours + 'h';
+                return {
+                    level: scarce && hours >= 36 ? 'low' : 'unknown',
+                    reason: 'Count unchanged for ' + duration
+                };
+            }
+
+            const prior = item['bt.previousQuantity'];
+            if (!Number.isSafeInteger(prior) || prior <= 0 || prior === item['bt.quantity']) return unknown;
+            if (prior > item['bt.quantity']) {
+                return { level: scarce ? 'low' : 'unknown', reason: 'Count down from ' + prior };
+            }
+            return { level: 'moderate', reason: 'Count up from ' + prior };
+        }
+
         function storeDetails(store) {
             const content = document.createElement('div');
             const first = store.items[0];
@@ -1837,7 +1896,15 @@
                     const price = retailPrice(item['bt.priceCents'], month);
                     const product = `Product ${item['bt.productId']}`;
                     code.textContent = price ? `${price}${month ? ' (' + month + ')' : ''} · ${product}` : product;
+                    if (selectedListing === 'rare') code.textContent += ` · ${item['bt.listingType'] || 'Curated'}`;
                     label.appendChild(code);
+                    if (item['bt.state'] === 'NC' && item['bt.county'] === 'Wake') {
+                        const { level, reason } = wakeConfidence(item);
+                        const status = document.createElement('small');
+                        status.className = 'availability ' + level;
+                        status.textContent = `Shelf confidence: ${level} · ${reason}`;
+                        label.appendChild(status);
+                    }
                     const quantity = document.createElement('span');
                     const count = item['bt.quantity'];
                     const level = count > 5 ? 'high' : count > 2 ? 'medium' : 'low';
