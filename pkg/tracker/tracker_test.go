@@ -48,3 +48,15 @@ func TestWriteSnapshot(t *testing.T) {
 		t.Fatalf("expected empty array: %v %v", rows, err)
 	}
 }
+
+func TestParsePriceCents(t *testing.T) {
+	for raw, want := range map[string]int{
+		"39.95 USD": 3995, " $1,099.90 ": 109990, "12": 1200, "1.2": 120, "0.01": 1,
+		"0": 0, "-1": 0, "NaN": 0, "12.345": 0, "1,23.00": 0, "": 0,
+		"99999999999999": 0, "$39.95 / $42.95": 0, "12 EUR": 0,
+	} {
+		if got := ParsePriceCents(raw); got != want {
+			t.Errorf("ParsePriceCents(%q) = %d, want %d", raw, got, want)
+		}
+	}
+}

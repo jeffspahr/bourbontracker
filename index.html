@@ -457,6 +457,19 @@
         .product-option:focus-within { background: #e2edf4; }
         .product-option input { accent-color: #236b9b; }
         .product-option-label { overflow-wrap: anywhere; min-width: 0; }
+        .product-option-label:has(.retail-price) {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) auto;
+            column-gap: 10px;
+        }
+        .product-option-label small { grid-column: 1 / -1; }
+        .retail-price {
+            color: #34495e;
+            font-size: 14px;
+            font-weight: 600;
+            font-variant-numeric: tabular-nums;
+            white-space: nowrap;
+        }
         .info-window { overflow-wrap: anywhere; }
         .notice {
             display: flex;
@@ -1171,6 +1184,14 @@
             return `${item['bt.state']}:${item['bt.productId']}`;
         }
 
+        const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+
+        function retailPrice(cents, month) {
+            if (!Number.isSafeInteger(cents) || cents <= 0) return '';
+            const price = usd.format(cents / 100);
+            return month ? `List ${price}` : price;
+        }
+
         function searchTerm(text) {
             return text.toLowerCase().replace(/['’.\s]/g, '');
         }
@@ -1202,8 +1223,13 @@
                 const name = item['bt.productName'];
                 const id = item['bt.productId'];
                 const info = allProducts[key] ??= {
-                    name, id, state: item['bt.state'], search: searchTerm(name), count: 0, quantity: 0
+                    name, id, state: item['bt.state'], search: searchTerm(name),
+                    count: 0, quantity: 0, priceCents: item['bt.priceCents'], priceMonth: item['bt.priceMonth']
                 };
+                // Only advertise one picker price when every store agrees.
+                if (info.priceCents !== item['bt.priceCents'] || info.priceMonth !== item['bt.priceMonth']) {
+                    info.priceCents = null;
+                }
                 info.count++;
                 info.quantity += item['bt.quantity'];
             }
@@ -1365,6 +1391,14 @@
                 const label = document.createElement('span');
                 label.className = 'product-option-label';
                 label.textContent = info.name;
+                const price = retailPrice(info.priceCents, info.priceMonth);
+                if (price) {
+                    const amount = document.createElement('span');
+                    amount.className = 'retail-price';
+                    amount.textContent = price;
+                    if (info.priceMonth) amount.title = `ABC list price · ${info.priceMonth}`;
+                    label.appendChild(amount);
+                }
                 const details = document.createElement('small');
                 details.textContent = `${info.state} ${info.id} · ${info.quantity.toLocaleString()} bottle${info.quantity === 1 ? '' : 's'} at ${info.count} store${info.count === 1 ? '' : 's'}`;
                 label.appendChild(details);
@@ -1677,7 +1711,10 @@
                     const label = document.createElement('span');
                     label.textContent = item['bt.productName'];
                     const code = document.createElement('small');
-                    code.textContent = `Product ${item['bt.productId']}`;
+                    const month = item['bt.priceMonth'];
+                    const price = retailPrice(item['bt.priceCents'], month);
+                    const product = `Product ${item['bt.productId']}`;
+                    code.textContent = price ? `${price}${month ? ' (' + month + ')' : ''} · ${product}` : product;
                     label.appendChild(code);
                     const quantity = document.createElement('span');
                     const count = item['bt.quantity'];
