@@ -51,7 +51,9 @@ class Element {
     getAttribute(name) { return this.attributes.get(name) ?? null; }
     hasAttribute(name) { return this.attributes.has(name); }
     removeAttribute(name) { this.attributes.delete(name); }
-    addEventListener() {}
+    addEventListener(type, listener) {
+        if (type === 'toggle') this.ontoggle = listener;
+    }
     contains(target) { return target === this || this.children.some(child => child.contains?.(target)); }
     focus() { this.focused = true; }
     querySelector(selector) {
@@ -760,4 +762,71 @@ test('Wake addresses without coordinates still open directions in the fallback l
     await app.run("selectedRegion = 'NC'; loadInventory()");
     const link = app.getElement('store-list').querySelector('.store-address');
     assert.equal(new URL(link.href).searchParams.get('destination'), address);
+});
+
+test('Wake shelf confidence uses observed counts and expires on the regional cache schedule', () => {
+    const app = application();
+    const now = Date.parse('2026-12-23T18:00:00Z');
+    const hour = 3600000;
+    const item = { ...inventoryItem('NC', '20595'), '@timestamp': new Date(now).toISOString() };
+    const level = (fields, age = 0) => app.run(`wakeConfidence(${JSON.stringify({ ...item, ...fields })}, ${now + age * hour}).level`);
+    assert.equal(level({}), 'unknown');
+    assert.equal(level({ 'bt.previousQuantity': 2 }), 'moderate');
+    assert.equal(level({ 'bt.previousQuantity': 5 }), 'low');
+    assert.equal(level({ 'bt.quantity': 445, 'bt.previousQuantity': 455 }), 'unknown');
+    assert.equal(level({ 'bt.previousQuantity': 2 }, 12), 'low');
+    assert.equal(level({ 'bt.unchangedSince': now / 1000 + 60 }), 'unknown');
+    const steady = { 'bt.unchangedSince': (now - 36 * hour) / 1000 };
+    assert.equal(level(steady), 'low');
+    const listed = { ...steady, 'bt.listingType': 'Listed' };
+    assert.equal(level(listed, 24), 'unknown');
+    assert.equal(level(listed, 36), 'low');
+    assert.equal(level({ ...listed, 'bt.quantity': 1 }), 'low');
+});
+
+test('Wake confidence appears in map and list details without changing VA or hiding stock', async () => {
+    const wake = { ...inventoryItem('NC', '20595', '665 Cary'), 'bt.county': 'Wake',
+        '@timestamp': new Date().toISOString(), 'bt.unchangedSince': Math.floor(Date.now() / 1000) - 47 * 3600 };
+    const app = application(async url => response(url.includes('nc') ? [wake] : [inventoryItem('VA', '20595')]));
+    await app.run("selectedRegion = 'all'; loadInventory()");
+    app.run('infoWindow.setContent = content => infoWindow.content = content; infoWindow.open = () => {}');
+    app.run("markers.find(marker => marker.title.startsWith('665 Cary')).click()");
+    const expected = 'Shelf confidence: low · Count unchanged for 47h';
+    assert.equal(app.run('infoWindow.content').querySelector('.availability').textContent, expected);
+    app.run('toggleView()');
+    for (const details of app.getElement('store-list').querySelectorAll('details')) {
+        details.open = true;
+        details.ontoggle();
+    }
+    const list = app.getElement('store-list');
+    assert.deepEqual(list.querySelectorAll('.availability').map(el => el.textContent), [expected]);
+    assert.equal(list.querySelectorAll('.info-value').length, 2);
+});
+
+test('Rare bottles combines Wake releases with exact curated codes and preserves normal filters', async () => {
+    assert.match(html, /<option value="rare">Rare bottles<\/option>/);
+    const nc = ['18023', '17113', '17639', '18059', '27130'].map(id => ({
+        ...inventoryItem('NC', id), 'bt.county': 'Wake', 'bt.listingType': 'Listed'
+    }));
+    nc.push(inventoryItem('NC', '20595'), { ...inventoryItem('NC', '99999'), 'bt.listingType': 'Limited' });
+    const app = application(async url => response(url.includes('-nc.') ? nc : [inventoryItem('VA', '18023')]));
+    await app.run("selectedRegion = 'NC'; loadInventory()");
+    const select = app.getElement('listing-select');
+    select.value = 'rare';
+    app.run('filterByListing(); handleProductSearch()');
+    assert.equal(app.run('listingInventory.length'), 6);
+    assert.equal(app.run('matchesWakeListing({"bt.state":"VA","bt.productId":"18023"})'), false);
+    assert.equal(app.run('Object.hasOwn(allProducts, "NC:27130")'), false);
+    assert.equal(String(app.getElement('total-items').textContent), '18');
+    assert.ok(app.getElement('product-dropdown').querySelectorAll('small').some(el => el.textContent.includes('18023 · Listed')));
+    assert.match(app.run('storeDetails(stores[0])').querySelector('small').textContent, /Listed/);
+    select.value = 'Listed';
+    app.run('filterByListing()');
+    assert.equal(app.run('listingInventory.length'), 5);
+    select.value = 'rare';
+    app.run('filterByListing()');
+    app.getElement('region-select').value = 'VA';
+    await app.run('filterByRegion()');
+    assert.equal(select.value, 'all');
+    assert.equal(app.run('listingInventory[0]["bt.state"]'), 'VA');
 });

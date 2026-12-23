@@ -16,7 +16,7 @@ For a manual run, open **Actions**, select the workflow, choose **Run workflow**
 
 1. **Refresh Inventory** downloads the previous successful `main` snapshot. It combines known NC codes with the [state warehouse report](https://abc2.nc.gov/StoresBoards/Stocks) before checking Wake stores. A missing warehouse listing can still have local stock. An unavailable or incomplete report produces a warning and the tracker continues with known codes.
 2. The tracker writes `inventory-va.json` and `inventory-nc.json`. See [catalog handling](../ARCHITECTURE.md#deployment-pipeline).
-3. The refresh saves both regional files and `nc-catalog.json` in one `inventory-<run number>` artifact for seven days.
+3. The refresh saves both regional files and `nc-catalog.json` in one `inventory-<run number>` artifact for 90 days on new uploads, subject to the repository retention limit.
 4. **Deploy to Cloudflare Pages** serializes production deployments. After entering the queue, it checks out current `main` and downloads the latest successful `main` snapshot. A refresh-triggered deployment requires a snapshot at least as new as its triggering run.
 5. [The staging script](../scripts/stage-inventory.sh) validates both regional arrays and creates `deploy/`. The workflow adds the HTML with its browser Maps key, favicon, logos and social preview. Wrangler uploads only `deploy/`. Keep the repository root, NC catalog, local `config.js` and other working files out of the upload.
 
