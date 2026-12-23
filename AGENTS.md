@@ -1,12 +1,12 @@
 # Repository Guidelines
 
 ## Project Structure & Module Organization
-- `cmd/`: Go entry points (`cmd/tracker`, `cmd/alerter`, `cmd/nc-scraper`).
+- `cmd/`: Go entry points (`cmd/tracker`, `cmd/nc-scraper`).
 - `pkg/`: Core tracker logic and region implementations (e.g., `pkg/va/abc`, `pkg/nc/wake`).
 - `index.html`: Single-file web UI (CSS + JS + map logic).
 - `cloudflare/` and `k8s/`: Deployment docs and Kubernetes manifests.
-- `config.example.js`, `subscriptions.example.json`: Local config templates; copy to `config.js`/`subscriptions.json`.
-- `test/`: Sample inventory and subscription JSONs for manual comparisons.
+- `config.example.js`: Copy to `config.js` for local configuration.
+- `test/`: Sample inventory JSONs for manual comparisons.
 - `screenshots/`, `logo*.svg`, `favicon.svg`: UI assets.
 
 ## Build, Test, and Development Commands
@@ -32,5 +32,5 @@
 - PRs should include a concise description, linked issue (if any), and screenshots for UI changes.
 
 ## Security & Configuration Tips
-- Do not commit secrets; use `config.js` and `subscriptions.json` locally.
+- Keep secrets out of Git. Use `config.js` locally.
 - Google Maps API keys are injected during deployment; keep local keys out of git history.

@@ -31,17 +31,14 @@ cat > snapshots/inventory-42/inventory-nc.json <<'JSON'
 JSON
 prepare
 cmp inventory-nc.json snapshots/inventory-42/inventory-nc.json
-cmp inventory-nc.json.previous inventory-nc.json
-cmp inventory-va.json.previous snapshots/inventory-42/inventory-va.json
-# A first scrape failure cannot mark the next successful expansion as already seen.
-[[ ! -e nc-catalog.json && ! -e nc-catalog.json.previous ]]
-jq -e 'map(.nc_code) == ["00001","00002","00003"]' nc-active.json >/dev/null
+[[ ! -e inventory-va.json.previous && ! -e inventory-nc.json.previous ]]
+jq -e 'map(.nc_code) == ["00001","00002","00003"]' nc-catalog.json >/dev/null
 
 start_run unchanged
 cp -R ../legacy/snapshots .
 cp nc-products.json nc-report.json
 prepare
-[[ ! -e nc-catalog.json ]] || { echo 'A report without new codes consumed the initial baseline'; exit 1; }
+cmp nc-catalog.json ../legacy/nc-catalog.json
 
 start_run expansion
 cp -R ../unchanged/snapshots .
@@ -52,17 +49,13 @@ cat > nc-report.json <<'JSON'
 ]
 JSON
 prepare
-[[ ! -e nc-catalog.json.previous ]]
-cmp nc-catalog.json nc-active.json
-jq -e 'map(.nc_code) == ["00001","00002","00003","00004"] and .[1].listing_type == "Allocation" and .[1].brand_name == "Updated"' nc-active.json >/dev/null
+jq -e 'map(.nc_code) == ["00001","00002","00003","00004"] and .[1].listing_type == "Allocation" and .[1].brand_name == "Updated"' nc-catalog.json >/dev/null
 
 start_run later
 mkdir -p snapshots/inventory-43
 cp ../legacy/snapshots/inventory-42/inventory-*.json ../expansion/nc-catalog.json snapshots/inventory-43/
 prepare
-cmp nc-catalog.json.previous ../expansion/nc-catalog.json
-cmp nc-active.json ../expansion/nc-catalog.json
-cmp nc-active.json nc-catalog.json
+cmp nc-catalog.json ../expansion/nc-catalog.json
 
 start_run updated
 cp -R ../later/snapshots .
@@ -73,12 +66,12 @@ cat > nc-report.json <<'JSON'
 ]
 JSON
 prepare
-jq -e 'map(.nc_code) == ["00001","00002","00003","00004","00005"] and .[0].listing_type == "Christmas" and .[1].listing_type == "Allocation"' nc-active.json >/dev/null
+jq -e 'map(.nc_code) == ["00001","00002","00003","00004","00005"] and .[0].listing_type == "Christmas" and .[1].listing_type == "Allocation"' nc-catalog.json >/dev/null
 
 start_run cold
 cp ../expansion/nc-report.json .
 prepare
-[[ ! -e inventory-nc.json.previous && ! -e inventory-va.json.previous ]]
+[[ ! -e inventory-nc.json ]]
 jq -e 'map(.nc_code) == ["00001","00002","00004"]' nc-catalog.json >/dev/null
 
 start_run truncated
@@ -90,8 +83,7 @@ cmp nc-catalog.json ../expansion/nc-catalog.json
 start_run duplicate
 jq '.[0] = .[1]' ../expansion/nc-report.json > nc-report.json
 prepare
-[[ ! -e nc-catalog.json ]]
-jq -e 'map(.nc_code) == ["00001","00002"]' nc-active.json >/dev/null
+jq -e 'map(.nc_code) == ["00001","00002"]' nc-catalog.json >/dev/null
 
 start_run ambiguous
 mkdir -p snapshots/inventory-41 snapshots/inventory-42

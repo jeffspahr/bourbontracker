@@ -9,26 +9,17 @@ if [[ ${#snapshots[@]} -gt 1 ||
   echo "::error::Expected at most one previous inventory snapshot."
   exit 1
 fi
-if (( ${#snapshots[@]} )); then
-  previous=${snapshots[0]}
-  echo "Using cache from $previous"
-  for file in inventory-va.json inventory-nc.json nc-catalog.json; do
-    if [[ -f "$previous/$file" ]]; then
-      cp "$previous/$file" "$file.previous"
-    fi
-  done
-fi
-
-# Newer catalog metadata takes priority. A missing warehouse listing says
-# nothing about bottles still on a Wake store shelf.
+# Later catalog sources override older metadata for the same product code.
 layers=(nc-products.json)
-if [[ -f inventory-nc.json.previous ]]; then
-  cp inventory-nc.json.previous inventory-nc.json
+previous=${snapshots[0]:-}
+if [[ -n "$previous" && -f "$previous/inventory-nc.json" ]]; then
+  echo "Using cache from $previous"
+  cp "$previous/inventory-nc.json" inventory-nc.json
   # Carry forward any stocked codes outside the catalogs. Older snapshots
   # include only inventory, so always give catalog metadata precedence.
   jq '[.[] | select(.["bt.state"] == "NC" and .["bt.county"] == "Wake") |
     {nc_code: .["bt.productId"], brand_name: .["bt.productName"], listing_type: .["bt.listingType"]}]
-    | unique_by(.nc_code)' inventory-nc.json.previous > nc-stocked.json
+    | unique_by(.nc_code)' inventory-nc.json > nc-stocked.json
   layers=(nc-stocked.json nc-products.json)
 fi
 
@@ -42,15 +33,15 @@ valid_catalog() {
 }
 
 valid_catalog nc-products.json || { echo "::error::Invalid bundled NC catalog."; exit 1; }
-if [[ -f nc-catalog.json.previous ]]; then
+if [[ -n "$previous" && -f "$previous/nc-catalog.json" ]]; then
   # A previous merge includes at least the bundled catalog. A partial but
   # well-formed file must not silently replace it and discard tracked codes.
-  if ! valid_catalog nc-catalog.json.previous ||
-     ! jq -e --slurpfile seed nc-products.json 'length >= ($seed[0] | length)' nc-catalog.json.previous >/dev/null; then
+  if ! valid_catalog "$previous/nc-catalog.json" ||
+     ! jq -e --slurpfile seed nc-products.json 'length >= ($seed[0] | length)' "$previous/nc-catalog.json" >/dev/null; then
     echo "::error::Invalid or incomplete previous NC catalog."
     exit 1
   fi
-  layers+=(nc-catalog.json.previous)
+  layers+=("$previous/nc-catalog.json")
 fi
 
 # Compare report size to the fixed seed, never to the growing union.
@@ -61,13 +52,8 @@ if [[ -f nc-report.json ]] && valid_catalog nc-report.json &&
 else
   echo "::warning::NC warehouse report unavailable or incomplete. Reusing known NC codes."
 fi
-jq -cs 'map(INDEX(.nc_code)) | add | [.[]] | sort_by(.nc_code)' "${layers[@]}" > nc-active.json
-valid_catalog nc-active.json || { echo "::error::Invalid merged NC catalog."; exit 1; }
+jq -cs 'map(INDEX(.nc_code)) | add | [.[]] | sort_by(.nc_code)' "${layers[@]}" > nc-catalog.json
+valid_catalog nc-catalog.json || { echo "::error::Invalid merged NC catalog."; exit 1; }
 
-# A valid report can change metadata without expanding coverage. Keep the
-# first-scan alert guard until a report actually adds a previously unseen code.
-count=$(jq length nc-active.json)
-if [[ -f nc-catalog.json.previous || $count -gt $known ]]; then
-  cp nc-active.json nc-catalog.json
-fi
+count=$(jq length nc-catalog.json)
 echo "Checking $count NC products ($((count - known)) new codes)."

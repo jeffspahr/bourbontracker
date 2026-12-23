@@ -24,7 +24,7 @@ inventory.json
 inventory-test.json
 *.previous
 
-# Alert system
+# Keep legacy local subscription data private
 alert-history.json
 subscriptions.json
 

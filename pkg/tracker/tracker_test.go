@@ -44,7 +44,7 @@ func TestWriteSnapshot(t *testing.T) {
 	if os.SameFile(before, after) || after.Mode().Perm() != 0600 {
 		t.Fatal("must replace atomically while preserving file permissions")
 	}
-	if rows, err := ReadInventory(path, "VA"); err != nil || rows == nil || len(rows) != 0 {
+	if rows, err := os.ReadFile(path); err != nil || string(rows) != "[]" {
 		t.Fatalf("expected empty array: %v %v", rows, err)
 	}
 }

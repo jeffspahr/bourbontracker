@@ -146,7 +146,7 @@ python3 -B dict2json.py > products.json.tmp && mv products.json.tmp products.jso
 
 ### Scheduled coverage
 
-[Refresh Inventory](.github/workflows/inventory-refresh.yml) runs every six hours and supports manual runs. On the first successful NC catalog expansion, stock for newly tracked codes establishes a baseline. Later arrivals and quantity increases follow subscriber preferences. The tracker limits Wake requests to three concurrent lookups with a one-second delay per lookup.
+[Refresh Inventory](.github/workflows/inventory-refresh.yml) runs every six hours and supports manual runs. Each successful run saves both regional snapshots and the merged NC catalog. The tracker limits Wake requests to three concurrent lookups with a one-second delay per lookup.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for details on adding new states/counties.
 
@@ -159,20 +159,6 @@ docker pull ghcr.io/jeffspahr/bourbontracker:latest
 docker run --rm -v "$PWD:/data" ghcr.io/jeffspahr/bourbontracker:latest \
   /root/tracker -va -wake -output-va /data/inventory-va.json -output-nc /data/inventory-nc.json
 ```
-
-## Alert preferences and testing
-
-Copy `subscriptions.example.json` to `subscriptions.json` for local use. Use `mailgun.enabled: false` to disable delivery. Older configs using `smtp` are read for sender settings. When both blocks are present, `mailgun` takes precedence. Configurations without an enabled flag retain the original delivery default.
-
-For each enabled subscriber, set `alert_on.new_product_at_store` and `alert_on.quantity_increase` independently. Omitting `alert_on` enables new arrivals only. A county-only filter limits alerts to the selected counties. To include Virginia as well, explicitly include both VA and NC in `states`. A missing or invalid snapshot skips comparisons for that region.
-
-```bash
-./scripts/validate-subscriptions.sh subscriptions.example.json
-go run ./cmd/alerter -dry-run -subscriptions test/subscriptions.test.json \
-  -previous-nc test/old-inventory-nc.json -current-nc test/new-inventory-nc.json
-```
-
-The dry run previews two matching subscriptions without contacting Mailgun. Keep real previews and validation details private. Normal delivery logs aggregate results. If a requested comparison fails, the alerter processes the usable region and exits with an error so the workflow can flag incomplete alerts. See [deployment and recovery](cloudflare/DEPLOYMENT.md) for private checkout and delivery settings.
 
 ## Offline regression tests
 
