@@ -515,27 +515,65 @@
             .filter-buttons { padding-top: 0; width: 100%; }
         }
 
-        @media (max-width: 768px) {
-            body { --page-padding: 16px; }
-            #header { padding: 12px 16px; gap: 10px; }
-            #header h1 { font-size: 21px; }
-            #header p { font-size: 12px; line-height: 1.4; }
-            #header-logo { width: 40px; height: 40px; }
-            #stats {
-                grid-template-columns: repeat(2, minmax(0, 1fr));
-                gap: 10px 16px;
-                padding: 12px 16px;
+        #open-products { display: none; }
+
+        @media (max-width: 768px), (pointer: coarse) and (max-height: 500px) {
+            body { --page-padding: 12px; }
+            #header {
+                padding: calc(7px + env(safe-area-inset-top)) 12px 7px;
+                gap: 8px;
+            }
+            #header h1 { font-size: 18px; }
+            #header p, #selected-products, #filters .filter-buttons,
+            #filters #product-filter-container { display: none; }
+            #header-logo { width: 32px; height: 32px; }
+            #header .stat {
+                flex-direction: column;
+                align-items: flex-end;
+                gap: 1px;
                 font-size: 12px;
             }
-            .stat { flex-direction: column; gap: 3px; }
-            #filters { padding: 14px 16px; }
-            .filter-group { flex: 1 1 270px; }
-            #listing-filter { flex: 1 1 170px; }
+            #filters { padding: 8px 12px; gap: 8px; }
+            .filter-group, #listing-filter { flex: 1 1 0; }
+            .filter-group > label {
+                position: absolute;
+                clip-path: inset(50%);
+                width: 1px;
+                height: 1px;
+                overflow: hidden;
+            }
+            #region-select, #listing-select {
+                padding: 8px 26px 8px 9px;
+                background-position: right 9px center;
+                min-height: 44px;
+            }
             #product-filter { flex: 1 1 100%; }
-            .filter-buttons .filter-btn { flex: 1; padding-inline: 6px; }
-            #product-dropdown { max-height: min(360px, max(160px, 45dvh), var(--picker-space, 100dvh)); }
-            #selected-products { max-height: 104px; }
-            #map-container { min-height: 360px; flex-basis: 360px; }
+            #open-products {
+                display: flex;
+                align-items: center;
+                gap: 10px;
+                font-size: 16px;
+                font-weight: 400;
+                text-align: left;
+                padding: 8px 12px;
+                min-height: 44px;
+            }
+            #open-products strong { margin-left: auto; color: #19557d; font-size: 14px; }
+            #map-container { flex: 1 0 180px; min-height: 180px; overflow: auto; }
+            #stats {
+                order: 1;
+                padding: 6px 12px calc(6px + env(safe-area-inset-bottom));
+                grid-template-columns: repeat(3, 1fr) auto;
+                align-items: center;
+                gap: 6px;
+                font-size: 12px;
+            }
+            #stats .stat { flex-direction: column-reverse; gap: 1px; }
+            #stats .stat-value { font-size: 15px; }
+            #view-toggle { padding: 8px 10px; min-height: 44px; }
+            @media (orientation: landscape) and (min-width: 560px) {
+                #product-filter { flex: 1.5 1 0; }
+            }
         }
 
         @media (max-width: 768px), (max-height: 500px), (pointer: coarse) {
@@ -569,6 +607,89 @@
             #map-container { margin-bottom: env(safe-area-inset-bottom); }
         }
 
+        html:has(#product-picker[open]) { overflow: hidden; }
+        #product-picker[open] {
+            position: fixed;
+            inset: var(--picker-top, 0px) 0 auto;
+            margin: 0;
+            width: 100%;
+            container-type: size;
+            height: var(--picker-height, 100dvh);
+            max-width: none;
+            max-height: none;
+            border: 0;
+            padding: env(safe-area-inset-top) max(12px, env(safe-area-inset-right))
+                     env(safe-area-inset-bottom) max(12px, env(safe-area-inset-left));
+            color: inherit;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+        #product-picker::backdrop { background: white; }
+        .picker-bar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding-block: 6px;
+        }
+        .picker-bar h2 { font-size: 18px; }
+        .picker-bar button { min-height: 44px; }
+        #product-picker #product-filter-container {
+            display: flex;
+            flex-direction: column;
+            min-height: 0;
+            flex: 1;
+        }
+        #product-picker #product-search { width: 100%; }
+        #product-picker #product-dropdown {
+            position: static;
+            flex: 1;
+            max-height: none;
+            margin-top: 8px;
+            border: none;
+            border-radius: 0;
+            box-shadow: none;
+            overscroll-behavior: contain;
+            scroll-padding: 50px 0 8px;
+        }
+        #product-picker .dropdown-header {
+            position: sticky;
+            padding: 0 6px;
+            gap: 4px;
+            border-bottom-width: 1px;
+        }
+        .picker-action {
+            color: #19557d;
+            background: none;
+            border: 0;
+            padding: 0 6px;
+            min-height: 44px;
+            font: inherit;
+            font-size: 14px;
+            font-weight: 600;
+            white-space: nowrap;
+        }
+        #product-picker .dropdown-header-text { margin-right: auto; }
+        #product-picker .product-option { padding: 10px 6px; }
+        @container (max-height: 260px) {
+            .picker-bar { padding: 0; }
+            .picker-bar h2 { display: none; }
+            #product-picker #product-filter-container { position: static; }
+            #product-picker #product-search {
+                position: absolute;
+                top: env(safe-area-inset-top);
+                left: calc(max(12px, env(safe-area-inset-left)) + 72px);
+                width: calc(100cqw - 150px);
+                min-height: 44px;
+                padding-block: 6px;
+            }
+            #product-picker #product-dropdown { margin-top: 4px; }
+            #product-picker .dropdown-header { position: static; }
+        }
+        @media (max-width: 768px), (pointer: coarse) and (max-height: 500px) {
+            #map-container { margin-bottom: 0; }
+        }
+
         @media (prefers-reduced-motion: reduce) {
             *, *::before, *::after { transition: none !important; }
         }
@@ -597,7 +718,7 @@
             <span class="stat-label">Stores:</span>
             <span class="stat-value" id="stores-count">-</span>
         </div>
-        <div class="stat">
+        <div class="stat" id="freshness">
             <span class="stat-label">Latest update:</span>
             <span class="stat-value" id="last-updated">-</span>
         </div>
@@ -627,6 +748,13 @@
 
         <div class="filter-group" id="product-filter">
             <label for="product-search">Products:</label>
+            <button id="open-products" class="filter-btn filter-btn-clear" aria-haspopup="dialog" onclick="openProducts()" disabled>
+                <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <circle cx="8" cy="8" r="6"/><path d="M13 13l5 5"/>
+                </svg>
+                <span id="product-summary">Loading products…</span>
+                <strong id="edit-products" hidden>Edit</strong>
+            </button>
             <div id="product-filter-container">
                 <input type="search" name="products" id="product-search" placeholder="Search products…" autocomplete="off" aria-controls="product-dropdown" aria-describedby="product-hint">
                 <span id="product-hint" hidden>Search by product name or ID. Use Down Arrow to browse matches, Space to select and Escape to close.</span>
@@ -634,12 +762,20 @@
             </div>
             <div id="selected-products" role="group" aria-label="Selected products"></div>
         </div>
-        <div class="filter-buttons">
+        <div class="filter-buttons" id="filter-actions">
             <button id="select-products-button" class="filter-btn filter-btn-select" onclick="selectAllProducts()">Select all</button>
             <button id="clear-products-button" class="filter-btn filter-btn-clear" onclick="clearProductFilter()" aria-label="Clear products">Clear</button>
             <button id="view-toggle" class="filter-btn filter-btn-clear" onclick="toggleView()" hidden>Store list</button>
         </div>
     </section>
+
+    <dialog id="product-picker" aria-labelledby="picker-title">
+        <div class="picker-bar">
+            <button class="picker-action" autofocus onclick="finishProducts(false)">Cancel</button>
+            <h2 id="picker-title">Products</h2>
+            <button class="filter-btn filter-btn-select" onclick="finishProducts(true)">Done</button>
+        </div>
+    </dialog>
 
     <div id="partial-results" class="notice" role="status" hidden>
         <span id="partial-message"></span>
@@ -833,7 +969,54 @@
             return items;
         }
 
+        const mobileLayout = window.matchMedia('(max-width: 768px), (pointer: coarse) and (max-height: 500px)');
+        const picker = document.getElementById('product-picker');
+        let draftProducts = null;
+
+        function syncLayout() {
+            const mobile = mobileLayout.matches;
+            if (allInventory.length) updateSelectedProductsDisplay();
+            if (picker.open) finishProducts(false);
+            else closeDropdown();
+            document.getElementById(mobile ? 'header' : 'stats').appendChild(document.getElementById('freshness'));
+            document.getElementById(mobile ? 'stats' : 'filter-actions').appendChild(document.getElementById('view-toggle'));
+            document.getElementById('region-select').querySelector('option[value="NC"]').textContent =
+                mobile ? 'Wake, NC' : 'North Carolina (Wake)';
+            document.getElementById('region-select').querySelector('option[value="VA"]').textContent =
+                mobile ? 'Virginia' : 'Virginia (VA ABC)';
+        }
+
+        function openProducts() {
+            draftProducts = new Set(selectedProducts);
+            document.getElementById('product-search').value = '';
+            picker.appendChild(document.getElementById('product-filter-container'));
+            picker.showModal();
+            handleProductSearch();
+        }
+
+        function finishProducts(apply) {
+            if (apply) selectedProducts = draftProducts;
+            draftProducts = null;
+            closeDropdown();
+            picker.close();
+            document.getElementById('product-search').value = '';
+            document.getElementById('selected-products').before(document.getElementById('product-filter-container'));
+            updateSelectButton(Object.keys(allProducts).length);
+            document.getElementById('open-products').focus({ preventScroll: true });
+            if (apply) {
+                updateSelectedProductsDisplay();
+                applyFilters();
+            }
+        }
+
+        picker.addEventListener('cancel', event => {
+            event.preventDefault();
+            finishProducts(false);
+        });
+
         function setControlsEnabled(enabled) {
+            document.getElementById('open-products').disabled = !enabled;
+            document.getElementById('view-toggle').disabled = !enabled;
             document.getElementById('product-search').disabled = !enabled;
             document.getElementById('listing-select').disabled = !enabled;
             document.getElementById('selected-products').hidden = !enabled;
@@ -841,15 +1024,18 @@
         }
 
         async function loadInventory() {
+            if (picker.open) finishProducts(false);
             inventoryRequest?.abort();
             const request = new AbortController();
             inventoryRequest = request;
             const timeout = setTimeout(() => request.abort(), 30000);
             setControlsEnabled(false);
+            document.getElementById('edit-products').hidden = true;
             document.getElementById('loading').style.display = 'block';
             document.getElementById('error').hidden = true;
             document.getElementById('empty-results').hidden = true;
             document.getElementById('partial-results').hidden = true;
+            document.getElementById('product-summary').textContent = 'Loading products…';
             document.getElementById('product-search').placeholder = 'Loading products…';
             closeDropdown();
             allInventory = [];
@@ -885,6 +1071,7 @@
             } catch (error) {
                 if (request !== inventoryRequest) return;
                 console.error('Error loading inventory:', error);
+                document.getElementById('product-summary').textContent = 'Inventory unavailable';
                 document.getElementById('product-search').placeholder = 'Inventory unavailable';
                 showError('Inventory could not be loaded. Try again or choose another region.');
             } finally {
@@ -953,7 +1140,7 @@
                 // Let pointer clicks finish before collapsing the list and moving the controls below it.
                 const container = document.getElementById('product-filter-container');
                 document.addEventListener('focusin', (event) => {
-                    if (!container.contains(event.target) && event.target.matches(':focus-visible')) {
+                    if (!picker.open && !container.contains(event.target) && event.target.matches(':focus-visible')) {
                         closeDropdown();
                     }
                 });
@@ -961,7 +1148,7 @@
 
                 // Close dropdown when clicking outside or pressing Escape
                 document.addEventListener('click', (e) => {
-                    if (!container.contains(e.target) && dropdown.style.display === 'block') {
+                    if (!picker.open && !container.contains(e.target) && dropdown.style.display === 'block') {
                         closeDropdown();
                     }
                 });
@@ -970,7 +1157,8 @@
                     if (e.key === 'Escape' && document.getElementById('product-dropdown').style.display === 'block') {
                         // The native search clear action would fire input and reopen the picker.
                         e.preventDefault();
-                        closeDropdown(true);
+                        if (picker.open) finishProducts(false);
+                        else closeDropdown(true);
                     }
                 });
             }
@@ -1001,7 +1189,7 @@
         }
 
         function selectionStatus(count) {
-            return `${count.toLocaleString()} ${count === 1 ? 'match' : 'matches'} · ${selectedProducts.size.toLocaleString()} selected`;
+            return `${count.toLocaleString()} ${count === 1 ? 'match' : 'matches'} · ${(draftProducts ?? selectedProducts).size.toLocaleString()} selected`;
         }
 
         function updateProductList() {
@@ -1021,10 +1209,10 @@
             }
             // A selection hidden by a region or listing change must not block the new results.
             selectedProducts = new Set([...selectedProducts].filter(key => allProducts[key]));
-            updateSelectedProductsDisplay();
             const count = Object.keys(allProducts).length;
             const search = document.getElementById('product-search');
             search.placeholder = count ? `Search ${count.toLocaleString()} product${count === 1 ? '' : 's'}…` : 'No products available';
+            updateSelectedProductsDisplay();
         }
 
         const inlinePicker = '(max-width: 768px), (max-height: 500px), (pointer: coarse)';
@@ -1033,6 +1221,16 @@
         function fitProductDropdown() {
             const dropdown = document.getElementById('product-dropdown');
             if (dropdown.style.display !== 'block') return;
+
+            if (picker.open) {
+                // iOS can pan the visual viewport as well as shrinking it above the keyboard.
+                const viewport = window.visualViewport;
+                if (viewport && viewport.scale === 1) {
+                    picker.style.setProperty('--picker-top', viewport.offsetTop + 'px');
+                    picker.style.setProperty('--picker-height', viewport.height + 'px');
+                }
+                return;
+            }
 
             if (!window.matchMedia(inlinePicker).matches) {
                 pickerLayoutWidth = 0;
@@ -1082,7 +1280,7 @@
         function handleProductSearch(e) {
             const dropdown = document.getElementById('product-dropdown');
             const opening = dropdown.style.display !== 'block';
-            if (!opening && e.type === 'click') {
+            if (!opening && e?.type === 'click') {
                 fitProductDropdown();
                 return;
             }
@@ -1102,16 +1300,35 @@
             headerText.setAttribute('role', 'status');
             headerText.textContent = selectionStatus(pickerMatches.length);
 
-            const doneBtn = document.createElement('button');
-            doneBtn.className = 'dropdown-done-btn';
-            doneBtn.textContent = 'Done';
-            doneBtn.onclick = (e) => {
-                e.stopPropagation();
-                closeDropdown(e.detail === 0);
-            };
-
             header.appendChild(headerText);
-            header.appendChild(doneBtn);
+            if (picker.open) {
+                const select = document.getElementById('select-products-button');
+                const selectMatches = document.createElement('button');
+                selectMatches.className = 'picker-action';
+                selectMatches.textContent = select.textContent;
+                selectMatches.disabled = select.disabled;
+                selectMatches.onclick = () => {
+                    for (const [key] of pickerMatches) draftProducts.add(key);
+                    refreshDraft();
+                };
+                const clear = document.createElement('button');
+                clear.className = 'picker-action';
+                clear.textContent = 'Clear';
+                clear.onclick = () => {
+                    draftProducts.clear();
+                    refreshDraft();
+                };
+                header.append(selectMatches, clear);
+            } else {
+                const doneBtn = document.createElement('button');
+                doneBtn.className = 'dropdown-done-btn';
+                doneBtn.textContent = 'Done';
+                doneBtn.onclick = (e) => {
+                    e.stopPropagation();
+                    closeDropdown(e.detail === 0);
+                };
+                header.appendChild(doneBtn);
+            }
             dropdown.appendChild(header);
 
             if (pickerMatches.length) {
@@ -1140,7 +1357,7 @@
 
                 const checkbox = document.createElement('input');
                 checkbox.type = 'checkbox';
-                checkbox.checked = selectedProducts.has(productId);
+                checkbox.checked = (draftProducts ?? selectedProducts).has(productId);
                 checkbox.onchange = () => {
                     toggleProduct(productId);
                 };
@@ -1159,25 +1376,37 @@
             }
         }
 
+        function refreshDraft() {
+            const dropdown = document.getElementById('product-dropdown');
+            dropdown.querySelectorAll('input').forEach((checkbox, index) => {
+                checkbox.checked = draftProducts.has(pickerMatches[index][0]);
+            });
+            dropdown.querySelector('.dropdown-header-text').textContent = selectionStatus(pickerMatches.length);
+        }
+
         function toggleProduct(productId) {
-            if (selectedProducts.has(productId)) {
-                selectedProducts.delete(productId);
-            } else {
-                selectedProducts.add(productId);
-            }
-            updateSelectedProductsDisplay();
+            const products = draftProducts ?? selectedProducts;
+            if (products.has(productId)) products.delete(productId);
+            else products.add(productId);
 
             const dropdown = document.getElementById('product-dropdown');
             const headerText = dropdown.querySelector('.dropdown-header-text');
             if (headerText) headerText.textContent = selectionStatus(pickerMatches.length);
+            if (draftProducts) return;
+            updateSelectedProductsDisplay();
             applyFilters();
         }
 
         function updateSelectedProductsDisplay(expanded = false) {
+            const count = selectedProducts.size;
+            document.getElementById('product-summary').textContent = count
+                ? `${count.toLocaleString()} product${count === 1 ? '' : 's'} selected`
+                : document.getElementById('product-search').placeholder;
+            document.getElementById('edit-products').hidden = !count;
             const container = document.getElementById('selected-products');
             container.innerHTML = '';
 
-            if (selectedProducts.size === 0) {
+            if (mobileLayout.matches || selectedProducts.size === 0) {
                 return;
             }
 
@@ -1527,7 +1756,11 @@
     </script>
 
     <!-- Load API and inventory independently so a map failure cannot block filtering. -->
-    <script>loadInventory();</script>
+    <script>
+        syncLayout();
+        mobileLayout.addEventListener('change', syncLayout);
+        loadInventory();
+    </script>
     <script src="config.js" onload="loadGoogleMaps()" onerror="mapFailed()"></script>
 </body>
 </html>

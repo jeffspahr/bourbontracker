@@ -591,3 +591,38 @@ test('marker rendering failure leaves store results available', async () => {
     assert.equal(app.getElement('store-list').hidden, false);
     assert.equal(app.getElement('map-notice').hidden, false);
 });
+
+test('full-screen picker preserves drafts across searches and only applies on Done', async () => {
+    const app = application(async () => response([inventoryItem('VA', 'one'), inventoryItem('VA', 'two')]));
+    const dialog = app.getElement('product-picker');
+    dialog.showModal = () => { dialog.open = true; };
+    dialog.close = () => { dialog.open = false; };
+    app.getElement('selected-products').before = element => element.remove();
+    app.run('mobileLayout.matches = true');
+    await app.run('loadInventory()');
+    app.context.window.visualViewport = { height: 315, offsetTop: 16, scale: 1 };
+    app.run('openProducts()');
+    assert.equal(dialog.style['--picker-height'], '315px');
+    assert.equal(dialog.style['--picker-top'], '16px');
+    const dropdown = app.getElement('product-dropdown');
+    const search = app.getElement('product-search');
+    search.value = 'one';
+    app.run("handleProductSearch({type: 'input'})");
+    dropdown.querySelector('button').onclick();
+    assert.equal(app.getElement('unique-products').textContent, '2');
+    search.value = '';
+    app.run("handleProductSearch({type: 'input'})");
+    assert.deepEqual(dropdown.querySelectorAll('input').map(input => input.checked), [true, false]);
+    app.run('finishProducts(true)');
+    assert.equal(app.getElement('unique-products').textContent, '1');
+    assert.equal(app.getElement('product-summary').textContent, '1 product selected');
+    assert.equal(app.getElement('open-products').focused, true);
+
+    app.run('openProducts()');
+    dropdown.querySelectorAll('button')[1].onclick();
+    assert.equal(dropdown.querySelector('input').checked, false);
+    app.run('finishProducts(false)');
+    assert.equal(app.run('selectedProducts.has("VA:one")'), true);
+    assert.equal(app.getElement('unique-products').textContent, '1');
+    assert.equal(dialog.open, false);
+});
