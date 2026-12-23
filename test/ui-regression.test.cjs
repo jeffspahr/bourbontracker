@@ -626,3 +626,38 @@ test('full-screen picker preserves drafts across searches and only applies on Do
     assert.equal(app.getElement('unique-products').textContent, '1');
     assert.equal(dialog.open, false);
 });
+
+test('picker prices stay regional and store details preserve each bottle price', async () => {
+    const items = [
+        { ...inventoryItem('NC', '00026'), 'bt.priceCents': 3995 },
+        { ...inventoryItem('VA', '00026'), 'bt.priceCents': 105000, 'bt.priceMonth': '2026-12' },
+        { ...inventoryItem('VA', '00026', '101'), 'bt.priceCents': 105000, 'bt.priceMonth': '2026-12' },
+    ];
+    const app = application(async url => response(items.filter(item => url.includes(item['bt.state'].toLowerCase()))));
+    await app.run("selectedRegion = 'all'; loadInventory()");
+    app.run('handleProductSearch()');
+    const prices = app.getElement('product-dropdown').querySelectorAll('.retail-price');
+    assert.deepEqual(prices.map(price => price.textContent), ['List $1,050.00', '$39.95']);
+    const details = app.run('storeDetails(stores.find(store => store.items.length === 1 && store.items[0]["bt.state"] === "NC"))');
+    assert.equal(details.querySelector('small').textContent, '$39.95 · Product 00026');
+    const va = app.run('storeDetails(stores.find(store => store.items[0]["bt.state"] === "VA"))');
+    assert.equal(va.querySelector('small').textContent, 'List $1,050.00 (2026-12) · Product 00026');
+});
+
+test('missing, invalid or inconsistent prices never hide stock or invent a picker price', async () => {
+    const items = [undefined, 0, -5, '3995', 12.5].map((price, i) => ({
+        ...inventoryItem('VA', String(i)), 'bt.priceCents': price
+    }));
+    items.push({ ...inventoryItem('VA', 'a'), 'bt.priceCents': 4999 },
+        { ...inventoryItem('VA', 'a', '101'), 'bt.priceCents': 5999 });
+    const app = application(async () => response(items));
+    await app.run('loadInventory()');
+    app.run('handleProductSearch()');
+    const list = app.getElement('product-dropdown');
+    assert.equal(list.querySelectorAll('.product-option').length, 6);
+    assert.equal(list.querySelector('.retail-price'), null);
+    const codes = app.run('storeDetails(stores.find(store => store.items.length > 1))').querySelectorAll('small');
+    assert.deepEqual(codes.map(code => code.textContent), [
+        'Product 0', 'Product 1', 'Product 2', 'Product 3', 'Product 4', '$49.99 · Product a'
+    ]);
+});

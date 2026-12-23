@@ -235,8 +235,12 @@ func (t *Tracker) Track() ([]tracker.InventoryItem, error) {
 			if *store.Quantity <= 0 {
 				continue
 			}
+			now := time.Now()
+			price := priceFor(code, now)
 			item := tracker.InventoryItem{
-				Timestamp:   time.Now(),
+				Timestamp:   now,
+				PriceCents:  price.cents,
+				PriceMonth:  price.month,
 				ProductName: tracker.NormalizeProductName(name),
 				ProductID:   code,
 				Location:    tracker.Location{Latitude: store.Latitude, Longitude: store.Longitude},

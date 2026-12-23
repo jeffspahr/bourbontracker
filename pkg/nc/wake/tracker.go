@@ -343,6 +343,12 @@ func (t *Tracker) parseSearchResults(ncCode string, product NCProduct, html stri
 			return
 		}
 
+		// Wake publishes the bottle price once per PLU, above the store list.
+		var priceCents int
+		if price := s.Find("span.price"); price.Length() == 1 {
+			priceCents = tracker.ParsePriceCents(price.Text())
+		}
+
 		// Check if out of stock
 		outOfStock := s.Find("p.out-of-stock").Length() > 0
 		if outOfStock {
@@ -401,6 +407,7 @@ func (t *Tracker) parseSearchResults(ncCode string, product NCProduct, html stri
 					ProductID:   ncCode, // Use NC Code as product ID
 					Location:    location,
 					Quantity:    quantity,
+					PriceCents:  priceCents,
 					StoreID:     storeDisplayName, // Use readable street address
 					StoreURL:    storeURL,
 					State:       "NC",

@@ -2,6 +2,7 @@ package tracker
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -12,12 +13,32 @@ type InventoryItem struct {
 	ProductName string    `json:"bt.productName"`
 	ProductID   string    `json:"bt.productId"`
 	Location    Location  `json:"geo.location"`
+	PriceCents  int       `json:"bt.priceCents,omitempty"` // USD per bottle, zero when unavailable
+	PriceMonth  string    `json:"bt.priceMonth,omitempty"` // YYYY-MM for dated list prices
 	Quantity    int       `json:"bt.quantity"`
 	StoreID     string    `json:"bt.storeId"`
 	StoreURL    string    `json:"bt.storeurl"`
 	State       string    `json:"bt.state"`       // VA, NC, etc.
 	County      string    `json:"bt.county"`      // For NC counties
 	ListingType string    `json:"bt.listingType"` // Listed, Limited, Allocation, Barrel, Christmas
+}
+
+var pricePattern = regexp.MustCompile(`^\$?([0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.([0-9]{1,2}))?(?: USD)?$`)
+
+// ParsePriceCents converts a retail dollar amount to cents without rounding.
+// Missing or ambiguous prices must never prevent a stock update.
+func ParsePriceCents(raw string) int {
+	parts := pricePattern.FindStringSubmatch(strings.TrimSpace(raw))
+	if parts == nil {
+		return 0
+	}
+	dollars := strings.ReplaceAll(parts[1], ",", "")
+	fraction := (parts[2] + "00")[:2]
+	cents, err := strconv.ParseInt(dollars+fraction, 10, 32)
+	if err != nil {
+		return 0
+	}
+	return int(cents)
 }
 
 // Location represents geographic coordinates

@@ -256,7 +256,7 @@ func TestParseVerifiedResponses(t *testing.T) {
 				t.Fatalf("items=%d want=%d err=%v", len(items), tc.want, err)
 			}
 			for _, item := range items {
-				if item.ProductID != tc.code || item.Quantity <= 0 || item.ListingType != "Listed" {
+				if item.ProductID != tc.code || item.PriceCents != 3995 || item.Quantity <= 0 || item.ListingType != "Listed" {
 					t.Fatalf("unexpected item: %+v", item)
 				}
 			}
@@ -311,5 +311,20 @@ func TestStoreRows(t *testing.T) {
 	}
 	if _, err := parse(row + row); err == nil {
 		t.Fatal("duplicate store accepted")
+	}
+}
+
+func TestOptionalWakePrice(t *testing.T) {
+	data, err := os.ReadFile("testdata/in-stock.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const original = `<span class="price">39.95 USD</span>`
+	for _, replacement := range []string{"", original + original, `<span class="price">TBD</span>`} {
+		body := strings.Replace(string(data), original, replacement, 1)
+		items, err := (&Tracker{}).parseSearchResults("00026", NCProduct{}, body)
+		if err != nil || len(items) != 16 || items[0].PriceCents != 0 {
+			t.Fatalf("expected unpriced stock for %q, got %d stores, err=%v", replacement, len(items), err)
+		}
 	}
 }

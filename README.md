@@ -24,6 +24,15 @@ Track rare bourbon and spirits across Virginia ABC and Wake County, North Caroli
 - 🐳 **Containerized** - Docker image with multi-arch support (amd64/arm64)
 - 🔧 **Modular architecture** - Easy to add new states/counties
 
+## Bottle prices
+
+The product picker shows a price when all matching stores report the same amount. Store details show each bottle's price next to its product code. Missing prices never hide inventory. Prices are in USD per bottle and may differ at checkout.
+
+- **Wake County** uses the price from the exact PLU in [Wake ABC inventory results](https://wakeabc.com/search-our-inventory/). Prices refresh with inventory, including the existing cache period for listed products.
+- **Virginia** shows dated list prices from [Virginia ABC product pages](https://www.abc.virginia.gov/products/limited-availability). The store inventory API returns stock only. The [price table](pkg/va/abc/prices.go) is maintained manually. Verify the exact six-digit code and bottle size on the linked page before updating cents and the observation month. Each entry expires after three calendar months including the observation month. Omit unverified codes, even for another size of the same product.
+
+Inventory JSON uses optional integer `bt.priceCents` and, for dated list prices, `bt.priceMonth` in `YYYY-MM` format. Older snapshots remain usable.
+
 ## Visualization Options
 
 ### Option 1: Google Maps (Simple, Recommended)
