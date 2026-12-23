@@ -11,8 +11,8 @@ bourbontracker/
 ├── cmd/
 │   ├── tracker/
 │   │   └── main.go          # Main entry point - orchestrates all trackers
-│   └── alerter/
-│       └── main.go          # Alerting CLI for inventory changes
+│   └── nc-scraper/
+│       └── main.go          # NC warehouse catalog scraper
 ├── pkg/
 │   ├── tracker/
 │   │   └── tracker.go       # Common tracker interface and types
@@ -211,11 +211,10 @@ type Config struct {
 
 ### Inventory refresh
 
-1. Scheduled runs start every six hours. Manual runs share a queue with scheduled runs on the same branch. The workflow restores one successful `main` artifact for the cache and alert comparisons.
+1. Scheduled runs start every six hours. Manual runs share a queue with scheduled runs on the same branch. The workflow restores one successful `main` artifact for the Wake inventory cache and NC catalog.
 2. The NC scraper reads the detailed [warehouse table](https://abc2.nc.gov/StoresBoards/Stocks). The preparation script combines previously stocked codes, the bundled `nc-products.json`, the last successful `nc-catalog.json` and the new report, in that order. Later sources override metadata by five-digit NC code. An absent listing or zero warehouse cases cannot establish that Wake stores sold out.
-3. A failed, malformed or unusually short report (under 80% of the bundled code count) produces a warning. The tracker continues with known products. A damaged saved catalog stops the run to avoid silently losing coverage. The tracker uses the merged `nc-active.json` to check Wake stores. Failed store lookups still prevent publication.
-4. On `main`, when a valid warehouse report first expands coverage, the alerter uses `-baseline-nc-products nc-products.json` to suppress initial arrivals for codes outside the bundled catalog and prior NC inventory. Existing restocks, increases and Virginia alerts still use subscriber preferences. A failed report or one that adds no codes leaves this protection in place for the next attempt.
-5. Each successful run archives `inventory-va.json` and `inventory-nc.json` together. After the first expansion, the archive also includes `nc-catalog.json`, even during later warehouse outages. Its presence in the previous snapshot enables regular alerts for subsequent releases.
+3. A failed, malformed or unusually short report (under 80% of the bundled code count) produces a warning. The tracker continues with known products. A damaged saved catalog stops the run to avoid silently losing coverage. The tracker uses the merged `nc-catalog.json` to check Wake stores. Failed store lookups still prevent publication.
+4. Each successful run archives `inventory-va.json`, `inventory-nc.json` and `nc-catalog.json` together for the next refresh.
 
 ### Frontend deployment
 
@@ -225,7 +224,7 @@ type Config struct {
 4. Publishes only the staged static assets and both regional snapshots to [Cloudflare Pages](cloudflare/DEPLOYMENT.md). The catalog stays in the refresh artifact.
 
 **Key Files**:
-- `.github/workflows/inventory-refresh.yml`: Inventory refresh + alerts workflow
+- `.github/workflows/inventory-refresh.yml`: Inventory refresh workflow
 - `scripts/prepare-inventory.sh` restores the cache and builds the catalog. Run `bash test/prepare-inventory.sh` with jq to test it offline.
 - `.github/workflows/deploy-cloudflare.yml`: Frontend deploy workflow
 - `scripts/stage-inventory.sh` checks the snapshot number and both regional files before staging them. Run `bash test/stage-inventory.sh` with jq to test it offline.

@@ -97,7 +97,7 @@ var (
 	sizePattern  = regexp.MustCompile(`(?i)(\d+)\s*ml\b`)
 )
 
-// NormalizeProductName is also applied to previously normalized inventory by the alerter.
+// NormalizeProductName standardizes brand names, ages and bottle sizes.
 func NormalizeProductName(name string) string {
 	name = productNames.Replace(strings.Join(strings.Fields(name), " "))
 	name = staggPattern.ReplaceAllString(name, "Stagg Jr.")

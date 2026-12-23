@@ -100,7 +100,12 @@ function application(fetch) {
     };
     getElement('error').hidden = true;
     getElement('product-dropdown').style.display = 'none';
-    const map = { fitBounds() {}, setCenter(position) { this.center = position; }, setZoom(zoom) { this.zoom = zoom; } };
+    const map = {
+        controls: { topLeft: [] },
+        fitBounds(bounds) { this.bounds = bounds; },
+        setCenter(position) { this.center = position; },
+        setZoom(zoom) { this.zoom = zoom; }
+    };
     const context = vm.createContext({
         console: { log() {}, error() {}, warn() {} },
         URLSearchParams,
@@ -125,9 +130,15 @@ function application(fetch) {
                 constructor(options) { Object.assign(this, options); }
                 setMap(value) { this.map = value; }
                 getPosition() { return this.position; }
-                addListener() {}
+                addListener(event, handler) { this[event] = handler; }
             },
-            LatLngBounds: class { extend() {} },
+            SymbolPath: { CIRCLE: 'circle' },
+            LatLngBounds: class {
+                points = [];
+                extend(point) { this.points.push(point); }
+                getNorthEast() { return { equals: () => this.points.length === 1 }; }
+                getSouthWest() { return this.points[0]; }
+            },
             event: { addListenerOnce() {} }
         } },
         testMap: map
@@ -425,7 +436,7 @@ test('a slow Maps script preserves the open store list and its focus', async () 
     app.context.google.maps.Map = class { constructor() { return app.context.testMap; } };
     app.context.google.maps.InfoWindow = class { close() {} };
     app.context.google.maps.MapTypeControlStyle = {};
-    app.context.google.maps.ControlPosition = {};
+    app.context.google.maps.ControlPosition = { TOP_LEFT: 'topLeft' };
     app.run('initMap()');
     assert.equal(list.hidden, false);
     assert.equal(list.children[0], first);
@@ -660,4 +671,93 @@ test('missing, invalid or inconsistent prices never hide stock or invent a picke
     assert.deepEqual(codes.map(code => code.textContent), [
         'Product 0', 'Product 1', 'Product 2', 'Product 3', 'Product 4', '$49.99 · Product a'
     ]);
+});
+
+test('My location is opt-in and stays independent of filters, store markers and totals', async () => {
+    const app = application(async () => response([inventoryItem('VA', 'one'), inventoryItem('VA', 'two', '200')]));
+    let requests = 0;
+    app.context.navigator = { geolocation: { getCurrentPosition(success) {
+        requests++;
+        success({ coords: { latitude: 37.6, longitude: -78.5 } });
+    } } };
+    await app.run('loadInventory()');
+    assert.equal(requests, 0);
+    app.run('toggleMyLocation()');
+    const dot = app.run('myLocationMarker');
+    assert.equal(dot.map, app.context.testMap);
+    assert.equal(dot.icon.path, 'circle');
+    assert.equal(dot.position.lat, 37.6);
+    assert.equal(dot.position.lng, -78.5);
+    assert.equal(app.context.testMap.bounds.points.length, 3);
+    assert.equal(app.getElement('stores-count').textContent, '2');
+    app.run("toggleProduct('VA:one'); toggleView(); toggleView()");
+    assert.equal(app.run('myLocationMarker'), dot);
+    assert.equal(app.run('markers.length'), 1);
+    assert.equal(app.context.testMap.bounds.points.includes(dot.position), true);
+    assert.equal(app.getElement('stores-count').textContent, '1');
+    app.run('toggleMyLocation()');
+    assert.equal(dot.map, null);
+    assert.equal(app.context.testMap.zoom, 14);
+    assert.equal(app.getElement('locate-button').getAttribute('aria-pressed'), 'false');
+    assert.equal(requests, 1);
+});
+
+test('location denial, timeout and late responses leave inventory usable', async () => {
+    const app = application(async () => response([inventoryItem('VA', 'one')]));
+    app.context.setTimeout = () => 1;
+    await app.run('loadInventory()');
+    const store = app.run('markers[0]');
+    const button = app.getElement('locate-button');
+    const error = app.getElement('locate-error');
+    let resolve, reject;
+    app.context.navigator = { geolocation: { getCurrentPosition(success, failure) {
+        resolve = success;
+        reject = failure;
+    } } };
+    app.run('toggleMyLocation()');
+    assert.equal(button.disabled, true);
+    reject({ code: 1 });
+    assert.match(error.textContent, /blocked/);
+    assert.equal(button.disabled, false);
+    app.run('toggleMyLocation()');
+    reject({ code: 3 });
+    assert.match(error.textContent, /try again/);
+    assert.equal(app.run('markers[0]'), store);
+    app.run('toggleMyLocation(); toggleView()');
+    resolve({ coords: { latitude: 37.6, longitude: -78.5 } });
+    assert.equal(app.run('myLocationMarker'), undefined);
+    assert.equal(app.getElement('store-list').hidden, false);
+    assert.equal(error.textContent, '');
+    assert.equal(button.disabled, false);
+});
+
+test('store list and map popups link to directions independently of location permission', async () => {
+    const address = '100 Main & Oak #2, Raleigh, NC';
+    const app = application(async url => response(url.includes('nc')
+        ? [inventoryItem('NC', 'one', address)]
+        : [inventoryItem('VA', 'two', '32')]));
+    await app.run("selectedRegion = 'all'; loadInventory()");
+    app.run('infoWindow.setContent = content => infoWindow.content = content; infoWindow.open = () => {}');
+    const destination = link => {
+        const url = new URL(link.href);
+        assert.equal(url.origin + url.pathname, 'https://www.google.com/maps/dir/');
+        assert.equal(url.searchParams.has('origin'), false);
+        assert.equal(link.rel, 'noopener noreferrer');
+        return url.searchParams.get('destination');
+    };
+    app.run("markers.find(marker => marker.title.startsWith('100 Main')).click()");
+    const popup = app.run('infoWindow.content').querySelector('.store-address');
+    assert.equal(destination(popup), address);
+    app.run('toggleView()');
+    const links = app.getElement('store-list').querySelectorAll('.store-address');
+    assert.equal(destination(links.find(link => link.textContent === address)), address);
+    assert.equal(destination(links.find(link => link.textContent === 'Virginia ABC #32')), '37.5,-78.6');
+});
+
+test('Wake addresses without coordinates still open directions in the fallback list', async () => {
+    const address = '7200 Sandy Fork Rd, Raleigh, NC';
+    const app = application(async () => response([{ ...inventoryItem('NC', 'one', address), 'geo.location': null }]));
+    await app.run("selectedRegion = 'NC'; loadInventory()");
+    const link = app.getElement('store-list').querySelector('.store-address');
+    assert.equal(new URL(link.href).searchParams.get('destination'), address);
 });

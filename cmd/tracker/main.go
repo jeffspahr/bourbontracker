@@ -179,7 +179,7 @@ func currentWakeInventory(cache []tracker.InventoryItem, codes []string) []track
 // getProductsNeedingUpdate determines which NC products need updating
 func getProductsNeedingUpdate(wakeTracker *wake.Tracker, existingInventory []tracker.InventoryItem) []string {
 	// Only reuse observations made under the current listing. A type change
-	// affects the map, subscriber filters and how long the stock stays fresh.
+	// affects the map and how long the stock stays fresh.
 	productTimestamps := make(map[string]time.Time)
 	reclassified := make(map[string]bool)
 
