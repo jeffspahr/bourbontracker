@@ -4,12 +4,12 @@
 
 The filter values were clipped because the mobile rules added 20px of vertical padding to controls that already had a 44px height and 44px line-height. Horizontal filter groups also competed with labels sized to 100% width.
 
-The updated single-file UI uses normal text line-height, 46px minimum control heights, labels above controls, explicit text colors, and responsive wrapping. The existing Cask Watch branding is retained.
+The updated single-file UI uses normal text line-height, 44px or larger touch targets, visible desktop labels, explicit text colors, and responsive wrapping. The existing Cask Watch branding is retained.
 
 | Area | Improvement |
 | --- | --- |
-| Filter layout | Closed select values remain readable; desktop inputs align; phone fields stack and tablet fields share space. |
-| Map space | Map has a useful minimum height; the page scrolls on short screens; selected chips have a bounded scroll area. |
+| Filter layout | Closed select values remain readable; desktop inputs align; region and listing share a row on phones. |
+| Map space | Mobile totals and the view toggle sit below the results. A selection count replaces chips on phones. |
 | Product picker | Native checkbox labels, named removal buttons, visible focus, Arrow Down entry, Space selection, and Escape/Done focus restoration. |
 | Search feedback | Empty searches explain that no products match instead of silently hiding the picker. |
 | Region changes | Product selections are reconciled with newly loaded inventory; stale responses cannot replace newer results. |
@@ -45,12 +45,12 @@ Run `node --test test/ui-regression.test.cjs` for the dependency-free checks. Ch
 
 ### Mobile keyboard checks
 
-With the product picker open, the list uses the space above the keyboard. Done sits beside the search field. Repeated taps in the field preserve the current rows and scroll position. A new query starts at the first match.
+At widths up to 768px and on short touch screens, Products opens a full-screen dialog. The map and store list keep their applied filters until Done. On very short visual viewports, the search field moves between Cancel and Done.
 
-Chromium and WebKit passed these checks with simulated keyboard resize and pan events, including a 375×667 layout with 315 pixels visible. To repeat on a phone, use a region with enough products to scroll.
+1. Open Products. Confirm the keyboard stays closed until you tap search.
+2. Select a row, search for another product and select it. Check that the first selection survives clearing the query.
+3. Rotate with the keyboard open. Confirm search, Done and the last result remain reachable. Scrolling the list should leave the page underneath in place.
+4. Tap Done. Verify the selection count and filtered totals. Reopen, clear the selection and cancel. The applied filters should remain unchanged.
+5. Switch between the map and store list. Confirm that both show the same selection.
 
-1. Open Products, scroll to the last option and tap its name as the keyboard closes. Confirm the selected chip matches the tapped row.
-2. Tap back into the search field without typing. Check that the list stays in place. Type a new query and check that results start at the top.
-3. Rotate with the keyboard open. Confirm the field, Done button and last result remain reachable. Swipe past the end of the list and check that the page scrolls.
-
-[Portrait picker](../screenshots/mobile-picker.png) · [Last option in landscape](../screenshots/mobile-picker-landscape.png)
+[Store list](../screenshots/mobile-results.png) · [Portrait picker](../screenshots/mobile-picker.png) · [Landscape picker](../screenshots/mobile-picker-landscape.png)
