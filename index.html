@@ -355,6 +355,35 @@
             inset: 0;
         }
 
+        #locate-control { margin: 10px; }
+        #locate-button {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            min-height: 44px;
+            padding: 0 10px;
+            border: 0;
+            border-radius: 6px;
+            background: white;
+            color: #243746;
+            box-shadow: 0 1px 5px #0004;
+            font: 600 14px system-ui, sans-serif;
+            cursor: pointer;
+        }
+        #locate-button[aria-pressed="true"] { background: #19557d; color: white; }
+        #locate-error {
+            position: absolute;
+            top: 50px;
+            width: min(280px, 85vw);
+            padding: 10px;
+            border-radius: 6px;
+            background: white;
+            color: #243746;
+            box-shadow: 0 1px 5px #0004;
+            font: 14px/1.4 system-ui, sans-serif;
+        }
+        #locate-error:empty { display: none; }
+
         .info-window {
             font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
             max-width: 300px;
@@ -501,6 +530,12 @@
             line-height: 1.4;
             cursor: pointer;
         }
+        .store-address {
+            color: #19557d;
+            text-decoration: underline;
+            text-underline-offset: 3px;
+        }
+        .store-address:hover { color: #123c59; }
         #store-list summary small { padding-left: 18px; }
         #store-list details[open] { padding-bottom: 16px; }
         .product-option-label small, .info-detail small, #store-list small {
@@ -799,6 +834,18 @@
         <button class="filter-btn filter-btn-clear" onclick="window.location.reload()">Reload map</button>
     </div>
     <div id="location-notice" class="notice" role="status" hidden></div>
+    <div hidden>
+        <div id="locate-control">
+            <button id="locate-button" aria-pressed="false" onclick="toggleMyLocation()" title="Show my location once">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3" fill="currentColor"/>
+                    <path d="M12 1v3m0 16v3M1 12h3m16 0h3"/>
+                </svg>
+                <span id="locate-label">My location</span>
+            </button>
+            <div id="locate-error" role="status"></div>
+        </div>
+    </div>
     <main id="map-container" aria-label="Inventory results" tabindex="-1">
         <div id="store-list" hidden></div>
         <div id="map"></div>
@@ -816,6 +863,8 @@
     <script>
         let map;
         let markers = [];
+        let myLocationMarker;
+        let locationErrorTimer;
         let infoWindow;
         let allInventory = [];
         let allProducts = Object.create(null);
@@ -957,6 +1006,7 @@
             });
 
             infoWindow = new google.maps.InfoWindow();
+            map.controls[google.maps.ControlPosition.TOP_LEFT].push(document.getElementById('locate-control'));
 
             mapUnavailable = false;
             // A delayed Maps callback must not dismiss a store someone is already reading.
@@ -1632,7 +1682,7 @@
                 for (const store of stores) {
                     const details = document.createElement('details');
                     const summary = document.createElement('summary');
-                    summary.textContent = store.name;
+                    summary.appendChild(storeAddress(store));
                     const counts = document.createElement('small');
                     counts.textContent = `${store.items.length.toLocaleString()} product${store.items.length === 1 ? '' : 's'} · ${store.quantity.toLocaleString()} bottle${store.quantity === 1 ? '' : 's'}`;
                     summary.appendChild(counts);
@@ -1654,6 +1704,56 @@
             }
         }
 
+        function toggleMyLocation() {
+            const button = document.getElementById('locate-button');
+            const label = document.getElementById('locate-label');
+            const error = document.getElementById('locate-error');
+            clearTimeout(locationErrorTimer);
+            error.textContent = '';
+            if (myLocationMarker) {
+                myLocationMarker.setMap(null);
+                myLocationMarker = null;
+                button.setAttribute('aria-pressed', 'false');
+                button.title = 'Show my location once';
+                fitMarkers();
+                return;
+            }
+
+            function unavailable(reason) {
+                button.disabled = false;
+                label.textContent = 'My location';
+                error.textContent = reason?.code === 1
+                    ? 'Location blocked. Allow location access in your browser settings and try again.'
+                    : 'Could not find your location. Check location services and try again.';
+                locationErrorTimer = setTimeout(() => { error.textContent = ''; }, 8000);
+            }
+
+            // Request one fix only. Keep it separate from inventory and the saved region.
+            if (!navigator.geolocation) return unavailable();
+            button.disabled = true;
+            label.textContent = 'Locating…';
+            navigator.geolocation.getCurrentPosition(({ coords }) => {
+                button.disabled = false;
+                label.textContent = 'My location';
+                if (mapUnavailable || listView || !markers.length) return;
+                myLocationMarker = new google.maps.Marker({
+                    map,
+                    position: { lat: coords.latitude, lng: coords.longitude },
+                    title: 'Your location',
+                    clickable: false,
+                    zIndex: 1000000,
+                    icon: {
+                        path: google.maps.SymbolPath.CIRCLE, scale: 9,
+                        fillColor: '#1674ed', fillOpacity: 1,
+                        strokeColor: 'white', strokeWeight: 3
+                    }
+                });
+                button.setAttribute('aria-pressed', 'true');
+                button.title = 'Hide my location';
+                fitMarkers();
+            }, unavailable, { timeout: 10000, enableHighAccuracy: true });
+        }
+
         function drawMarkers(located) {
             for (const store of located) {
                 const color = store.quantity > 10 ? 'green' : store.quantity > 5 ? 'orange' : 'red';
@@ -1667,21 +1767,43 @@
                     const content = document.createElement('div');
                     content.className = 'info-window';
                     const title = document.createElement('h3');
-                    title.textContent = store.name;
+                    title.appendChild(storeAddress(store));
                     content.append(title, storeDetails(store));
                     infoWindow.setContent(content);
                     infoWindow.open(map, marker);
                 });
                 markers.push(marker);
             }
-            if (located.length === 1) {
-                map.setCenter(located[0].position);
+            fitMarkers();
+        }
+
+        function fitMarkers() {
+            const bounds = new google.maps.LatLngBounds();
+            markers.forEach(marker => bounds.extend(marker.getPosition()));
+            if (myLocationMarker) bounds.extend(myLocationMarker.getPosition());
+            if (bounds.getNorthEast().equals(bounds.getSouthWest())) {
+                map.setCenter(markers[0].getPosition());
                 map.setZoom(14);
             } else {
-                const bounds = new google.maps.LatLngBounds();
-                located.forEach(store => bounds.extend(store.position));
-                map.fitBounds(bounds);
+                map.fitBounds(bounds, myLocationMarker ? 60 : undefined);
             }
+        }
+
+        function storeAddress(store) {
+            // Wake supplies street addresses. Virginia supplies store numbers and coordinates.
+            // Let Maps choose the origin without including the user's position in the URL.
+            const destination = store.items[0]['bt.state'] === 'VA' && store.position
+                ? `${store.position.lat},${store.position.lng}`
+                : store.name;
+            const link = document.createElement('a');
+            link.href = 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(destination);
+            link.className = 'store-address';
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            link.textContent = store.name;
+            link.title = 'Get directions in Google Maps';
+            link.setAttribute('aria-label', `Directions to ${store.name} in Google Maps (opens in a new tab)`);
+            return link;
         }
 
         function storeDetails(store) {
