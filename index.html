@@ -551,6 +551,37 @@
         }
         .info-detail .availability.low, #store-list .availability.low { color: #984009; }
         .info-detail .availability.moderate, #store-list .availability.moderate { color: #146258; }
+        .check-shelf {
+            display: block;
+            margin-top: 4px;
+            min-height: 36px;
+            border: none;
+            background: none;
+            color: #19557d;
+            font: inherit;
+            font-weight: 600;
+            text-decoration: underline;
+            text-underline-offset: 3px;
+            cursor: pointer;
+            text-align: left;
+        }
+        #shelf-dialog {
+            width: min(420px, 94vw);
+            margin: auto;
+            padding: 20px;
+            border: none;
+            border-radius: 12px;
+            color: #243b4a;
+            line-height: 1.45;
+        }
+        #shelf-dialog::backdrop { background: rgb(15 35 48 / 50%); }
+        #shelf-dialog h2 { font-size: 19px; overflow-wrap: anywhere; }
+        #shelf-dialog p { margin: 8px 0; font-size: 14px; overflow-wrap: anywhere; }
+        #shelf-dialog .shelf-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
+        #shelf-dialog details { border-top: 1px solid #d3dde3; padding-top: 12px; font-size: 14px; }
+        #shelf-dialog summary { cursor: pointer; font-weight: 600; }
+        #shelf-dialog li { list-style: none; padding: 8px 0; overflow-wrap: anywhere; }
+        #shelf-error { color: #984009; }
         .skip-link {
             position: fixed;
             top: 8px;
@@ -793,10 +824,12 @@
             <select name="listing" id="listing-select" onchange="filterByListing()">
                 <option value="all">All Types</option>
                 <option value="rare">Rare bottles</option>
+                <option value="Barrel">Barrel Picks</option>
+                <option value="gems">Hidden Gems</option>
+                <option value="value">Best Value</option>
                 <option value="Limited">Limited</option>
                 <option value="Allocation">Allocation</option>
                 <option value="Listed">Listed</option>
-                <option value="Barrel">Barrel</option>
                 <option value="Christmas">Christmas</option>
             </select>
         </div>
@@ -823,6 +856,25 @@
             <button id="view-toggle" class="filter-btn filter-btn-clear" onclick="toggleView()" hidden>Store list</button>
         </div>
     </section>
+
+    <dialog id="shelf-dialog" aria-labelledby="shelf-title">
+        <h2 id="shelf-title"></h2>
+        <p id="shelf-store"></p>
+        <p id="shelf-estimate"></p>
+        <p>What do you see on the shelf right now?</p>
+        <div class="shelf-actions">
+            <button class="filter-btn filter-btn-select" id="shelf-found">On shelf</button>
+            <button class="filter-btn filter-btn-clear" id="shelf-missed">Not seen</button>
+            <button class="filter-btn filter-btn-clear" autofocus onclick="this.closest('dialog').close()">Close</button>
+        </div>
+        <p id="shelf-error" role="alert"></p>
+        <details id="shelf-history">
+            <summary>My Wake checks</summary>
+            <p id="shelf-summary"></p>
+            <ol id="shelf-log"></ol>
+        </details>
+        <p>Only in this browser · Last 200 checks · ABC counts stay unchanged.</p>
+    </dialog>
 
     <dialog id="product-picker" aria-labelledby="picker-title">
         <div class="picker-bar">
@@ -1285,11 +1337,49 @@
             '19358', '17720', '17969' // Widow Jane Lucky 13, Knob Creek 12, Wild Turkey 101 8
         ]);
 
+        // Listed releases worth looking for beyond the rare bottle shortlist.
+        const hiddenGemCodes = new Set([
+            ...rareWakeCodes,
+            '22065', '19945', '23566', '23087', // Heaven Hill Double Mash, McKenna, Elijah Craig and Larceny Barrel Proof
+            '22417', '20054', '17868', '22528', // Willett 4 rye, Bourye, Angel's Envy tequila cask rye, Elijah Craig toasted rye
+            '23449', '32519', '27001', '27006', // Green River Full Proof, Jack Daniel's Barrel Proof, Booker's, Baker's
+            '24734', '25577', '27201', '27003' // Penelope 7, Kentucky Spirit, Russell's Single Barrel, Dareringer
+        ]);
+
+        // Editorial ceilings in cents for exact sizes and releases. Barrel ages and proofs vary.
+        const valuePicks = new Map([
+            ['17351', [6000, 'Blade & Bow · 12 years, 104 proof']],
+            ['22065', [5000, 'Double Mash · 9 years, bottled in bond']],
+            ['17922', [6000, 'Knob Creek · single barrel at cask strength']],
+            ['17969', [4500, 'Wild Turkey · 8 years, 101 proof']],
+            ['19945', [6500, 'McKenna · 10 years, single barrel']],
+            ['23087', [5500, 'Larceny · wheated barrel proof']],
+            ['23566', [7000, 'Elijah Craig · barrel proof']],
+            ['19811', [2500, 'Early Times · bonded liter']],
+            ['23449', [5000, 'Green River · full proof']],
+            ['25580', [5500, 'Rare Breed · barrel proof']],
+            ['32519', [6500, 'Jack Daniel’s · barrel proof single barrel']],
+            ['20595', [6500, 'Stagg · barrel proof']],
+            ['17112', [5000, 'Eagle Rare · 12 years, 95 proof']]
+        ]);
+
         function matchesWakeListing(item) {
             if (item['bt.state'] !== 'NC') return false;
             const type = item['bt.listingType'];
-            if (selectedListing !== 'rare') return type === selectedListing;
-            return type === 'Allocation' || type === 'Limited' || rareWakeCodes.has(item['bt.productId']);
+            const code = item['bt.productId'];
+            switch (selectedListing) {
+                case 'rare':
+                    return type === 'Allocation' || type === 'Limited' || rareWakeCodes.has(code);
+                case 'gems':
+                    return type === 'Listed' && hiddenGemCodes.has(code);
+                case 'value': {
+                    const price = item['bt.priceCents'];
+                    return valuePicks.has(code) && Number.isSafeInteger(price) &&
+                        price > 0 && price <= valuePicks.get(code)[0];
+                }
+                default:
+                    return type === selectedListing;
+            }
         }
 
         function updateProductList() {
@@ -1478,7 +1568,7 @@
                     label.appendChild(amount);
                 }
                 const details = document.createElement('small');
-                const category = selectedListing === 'rare' ? ` · ${info.listing || 'Curated'}` : '';
+                const category = ['rare', 'gems', 'value'].includes(selectedListing) ? ` · ${info.listing || 'Curated'}` : '';
                 details.textContent = `${info.state} ${info.id}${category} · ${info.quantity.toLocaleString()} bottle${info.quantity === 1 ? '' : 's'} at ${info.count} store${info.count === 1 ? '' : 's'}`;
                 label.appendChild(details);
 
@@ -1633,6 +1723,10 @@
                 document.getElementById('empty-message').textContent = canReset
                     ? 'No inventory matches these filters. Try another listing type or reset the filters.'
                     : 'No in-stock products reported. Choose another region or check back later.';
+                if (selectedListing === 'value' && !listingInventory.length) {
+                    document.getElementById('empty-message').textContent =
+                        'No picks have a reported price within our Best Value limits. Try All Types for bottles without prices.';
+                }
                 document.getElementById('reset-filters').hidden = !canReset;
             }
         }
@@ -1865,6 +1959,100 @@
             return { level: 'moderate', reason: 'Count up from ' + prior };
         }
 
+        const shelfKey = 'bt-wake-checks-v1';
+        const shelfLevels = ['moderate', 'low', 'unknown'];
+
+        function readShelfChecks() {
+            const json = localStorage.getItem(shelfKey);
+            if (json === null) return [];
+            const checks = JSON.parse(json);
+            if (!Array.isArray(checks) || !checks.every(check =>
+                check && typeof check.store === 'string' && typeof check.code === 'string' &&
+                typeof check.name === 'string' && typeof check.found === 'boolean' &&
+                Number.isSafeInteger(check.time) && check.time > 0 && check.time <= 8640000000000000 &&
+                shelfLevels.includes(check.level))) throw new Error('Invalid shelf history');
+            return checks;
+        }
+
+        function checkLabel(check) {
+            const date = new Date(check.time).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+            return (check.found ? 'On shelf' : 'Not seen') + ' · ' + date;
+        }
+
+        function showLastCheck(button, checks) {
+            const { store, code, name } = button.dataset;
+            const last = checks.find(c => c.store === store && c.code === code);
+            button.textContent = last ? checkLabel(last) + ' · Update' : 'Check shelf';
+            button.setAttribute('aria-label', button.textContent + ' for ' + name + ' at ' + store);
+        }
+
+        function openShelfCheck(item, button) {
+            const dialog = document.getElementById('shelf-dialog');
+            const error = document.getElementById('shelf-error');
+            const history = document.getElementById('shelf-history');
+            const log = document.getElementById('shelf-log');
+            const summary = document.getElementById('shelf-summary');
+            const store = item['bt.storeId'];
+            const code = item['bt.productId'];
+            const name = item['bt.productName'];
+            document.getElementById('shelf-title').textContent = name;
+            document.getElementById('shelf-store').textContent = store + ' · Product ' + code;
+            document.getElementById('shelf-estimate').textContent = 'Shelf confidence: ' + wakeConfidence(item).level;
+            error.textContent = '';
+            history.open = false;
+
+            function changeChecks(update) {
+                try {
+                    const checks = update(readShelfChecks()).slice(0, 200);
+                    localStorage.setItem(shelfKey, JSON.stringify(checks));
+                    showLastCheck(button, checks);
+                    // History can remove a check for a different visible bottle.
+                    document.querySelectorAll('.check-shelf[data-code]').forEach(other => showLastCheck(other, checks));
+                    dialog.close();
+                } catch {
+                    error.textContent = 'Could not save this check. Check browser storage and try again.';
+                }
+            }
+
+            function record(found) {
+                const time = Date.now();
+                const level = wakeConfidence(item, time).level;
+                changeChecks(checks => [{ store, code, name, time, level, found }, ...checks]);
+            }
+            document.getElementById('shelf-found').onclick = () => record(true);
+            document.getElementById('shelf-missed').onclick = () => record(false);
+            log.replaceChildren();
+            summary.textContent = '';
+            try {
+                const checks = readShelfChecks();
+                const totals = [];
+                for (const level of shelfLevels) {
+                    const group = checks.filter(c => c.level === level);
+                    if (group.length) totals.push(`${level} ${group.filter(c => c.found).length}/${group.length}`);
+                }
+                summary.textContent = checks.length ? 'Found by confidence level: ' + totals.join(' · ') : 'No checks saved yet.';
+                for (const check of checks) {
+                    const row = document.createElement('li');
+                    row.textContent = `${checkLabel(check)} · ${check.name} (${check.code}) · ${check.store} · ${check.level} confidence`;
+                    const remove = document.createElement('button');
+                    remove.className = 'check-shelf';
+                    remove.textContent = 'Remove check';
+                    remove.setAttribute('aria-label', 'Remove check · ' + row.textContent);
+                    remove.onclick = () => changeChecks(current => {
+                        const index = current.findIndex(c => c.time === check.time && c.store === check.store &&
+                            c.code === check.code && c.found === check.found && c.level === check.level);
+                        if (index >= 0) current.splice(index, 1);
+                        return current;
+                    });
+                    row.appendChild(remove);
+                    log.appendChild(row);
+                }
+            } catch {
+                error.textContent = 'Shelf history unavailable. Check browser storage.';
+            }
+            dialog.showModal();
+        }
+
         function storeDetails(store) {
             const content = document.createElement('div');
             const first = store.items[0];
@@ -1886,6 +2074,10 @@
             more.textContent = 'Show more products';
             function addProducts() {
                 const page = store.items.slice(shown, shown + 50);
+                let checks = [];
+                if (first['bt.state'] === 'NC') {
+                    try { checks = readShelfChecks(); } catch { /* Show storage errors when the dialog opens. */ }
+                }
                 for (const item of page) {
                     const row = document.createElement('div');
                     row.className = 'info-detail';
@@ -1896,14 +2088,29 @@
                     const price = retailPrice(item['bt.priceCents'], month);
                     const product = `Product ${item['bt.productId']}`;
                     code.textContent = price ? `${price}${month ? ' (' + month + ')' : ''} · ${product}` : product;
-                    if (selectedListing === 'rare') code.textContent += ` · ${item['bt.listingType'] || 'Curated'}`;
+                    if (['rare', 'gems', 'value'].includes(selectedListing)) code.textContent += ` · ${item['bt.listingType'] || 'Curated'}`;
                     label.appendChild(code);
+                    if (selectedListing === 'value') {
+                        const [limit, reason] = valuePicks.get(item['bt.productId']);
+                        const why = document.createElement('small');
+                        why.textContent = `${reason} · Pick at ${retailPrice(limit)} or less`;
+                        label.appendChild(why);
+                    }
                     if (item['bt.state'] === 'NC' && item['bt.county'] === 'Wake') {
                         const { level, reason } = wakeConfidence(item);
                         const status = document.createElement('small');
                         status.className = 'availability ' + level;
                         status.textContent = `Shelf confidence: ${level} · ${reason}`;
                         label.appendChild(status);
+                        const check = document.createElement('button');
+                        check.className = 'check-shelf';
+                        check.setAttribute('aria-haspopup', 'dialog');
+                        check.dataset.store = item['bt.storeId'];
+                        check.dataset.code = item['bt.productId'];
+                        check.dataset.name = item['bt.productName'];
+                        showLastCheck(check, checks);
+                        check.onclick = () => openShelfCheck(item, check);
+                        label.appendChild(check);
                     }
                     const quantity = document.createElement('span');
                     const count = item['bt.quantity'];

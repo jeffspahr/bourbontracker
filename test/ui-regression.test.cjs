@@ -830,3 +830,75 @@ test('Rare bottles combines Wake releases with exact curated codes and preserves
     assert.equal(select.value, 'all');
     assert.equal(app.run('listingInventory[0]["bt.state"]'), 'VA');
 });
+
+test('Wake discovery separates barrel selections, Listed gems and priced value picks', async () => {
+    const pick = (code, price, listing = 'Listed', store = 'East') => ({
+        ...inventoryItem('NC', code, store), 'bt.county': 'Wake',
+        'bt.priceCents': price, 'bt.listingType': listing
+    });
+    const items = [pick('17922', 5995, 'Barrel'), pick('22065', 4995), pick('17351', 6000),
+        pick('17351', 6001, 'Listed', 'West'), pick('18023', 19995), pick('27130', 2995),
+        pick('23087', undefined), pick('23566', 0), pick('17112', '4995', 'Allocation')];
+    const app = application(async () => response(items));
+    await app.run("selectedRegion = 'NC'; loadInventory()");
+    function codes(filter) {
+        app.getElement('listing-select').value = filter;
+        app.run('filterByListing()');
+        return app.run('listingInventory.map(item => item["bt.productId"]).sort().join(",")');
+    }
+    assert.equal(codes('Barrel'), '17922');
+    assert.equal(codes('gems'), '17351,17351,18023,22065,23087,23566');
+    assert.equal(codes('value'), '17351,17922,22065');
+    assert.equal(app.run('stores.length'), 1);
+    assert.ok(app.run('storeDetails(stores[0])').querySelectorAll('small').some(el => el.textContent.includes('Pick at $50.00')));
+    assert.equal(app.run('matchesWakeListing({"bt.state":"VA","bt.productId":"17351","bt.priceCents":5000})'), false);
+    app.run('resetFilters()');
+    assert.equal(app.run('listingInventory.length'), items.length);
+});
+
+test('shelf checks preserve observed confidence, isolate stores and support removal after reload', () => {
+    const saved = new Map();
+    const storage = { getItem: key => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value) };
+    function setup() {
+        const app = application();
+        app.context.localStorage = storage;
+        // Two observations at the same millisecond must still be independently removable.
+        app.run('Date.now = () => 1798066800000');
+        // Two checks can share a timestamp. Removing one must preserve the other.
+        app.context.Date = class extends Date {
+            static now() { return Date.parse(wake['@timestamp']); }
+        };
+        const dialog = app.getElement('shelf-dialog');
+        dialog.showModal = () => { dialog.open = true; };
+        dialog.close = () => { dialog.open = false; };
+        return app;
+    }
+    const wake = { ...inventoryItem('NC', '17922', 'East'), 'bt.county': 'Wake',
+        '@timestamp': new Date(1798066800000).toISOString(), 'bt.previousQuantity': 1 };
+    const button = (app, item) => app.run(`storeDetails({items:[${JSON.stringify(item)}]})`).querySelector('.check-shelf');
+    const first = setup();
+    assert.equal(button(first, inventoryItem('VA', '17922')), null);
+    const east = button(first, wake);
+    east.onclick();
+    first.getElement('shelf-found').onclick();
+    assert.match(east.textContent, /^On shelf · .+ · Update$/);
+    const second = setup();
+    const loaded = button(second, { ...wake, 'bt.previousQuantity': 5 });
+    assert.equal(loaded.textContent, east.textContent);
+    assert.equal(button(second, { ...wake, 'bt.storeId': 'West' }).textContent, 'Check shelf');
+    assert.equal(button(second, { ...wake, 'bt.productId': '22065' }).textContent, 'Check shelf');
+    loaded.onclick();
+    second.getElement('shelf-missed').onclick();
+    assert.match(loaded.textContent, /^Not seen/);
+    loaded.onclick();
+    assert.match(second.getElement('shelf-summary').textContent, /moderate 1\/1 · low 0\/1/);
+    second.getElement('shelf-log').querySelector('button').onclick();
+    assert.equal(loaded.textContent, east.textContent);
+    assert.equal(second.run('readShelfChecks().length'), 1);
+    storage.setItem = () => { throw new Error('Storage disabled'); };
+    loaded.onclick();
+    second.getElement('shelf-missed').onclick();
+    assert.match(second.getElement('shelf-error').textContent, /Could not save/);
+    assert.equal(loaded.textContent, east.textContent);
+    assert.equal(second.getElement('shelf-dialog').open, true);
+});
