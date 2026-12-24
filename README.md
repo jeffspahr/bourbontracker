@@ -39,6 +39,18 @@ Choose **North Carolina (Wake) → Wake filter → Rare bottles** to combine All
 
 The curated list uses exact NC product codes in `rareWakeCodes` in `index.html`. Add new vintages and sizes explicitly after checking the Wake product name. The list includes regional editions, unusual finishes and select age statements. It does not measure scarcity or confirm shelf availability.
 
+### More Wake filters
+
+- **Barrel Picks** uses the NC Barrel category, including private selections outside whiskey.
+- **Hidden Gems** shows curated Listed bottles such as Heaven Hill Double Mash. It includes the Listed picks from Rare bottles.
+- **Best Value** compares each store’s reported price with an editorial ceiling for that exact product code. Store details explain the pick. These limits reflect our assessment of age, proof, style and reviews. They are not live review scores. Unpriced bottles remain available through other filters.
+
+### Shelf checks
+
+In a Wake map popup or expanded store, choose **Check shelf** and record **On shelf** or **Not seen**. The row shows your latest dated observation for that store and product. Open the same control and expand **My Wake checks** to review or remove entries and see how often you found a bottle at each confidence level.
+
+The latest 200 checks stay in this browser’s local storage. Clearing site data removes them. Checks record the confidence at observation time and never change ABC inventory or the estimated confidence. A past sighting does not guarantee stock today.
+
 ### Wake shelf confidence
 
 Expand a store in the list or open a map marker to see the reason beside each Wake product. The [Wake ABC feed](https://wakeabc.com/search-our-inventory/) can include pending orders and deliveries. No rating confirms a bottle is available or reserved.
