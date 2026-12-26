@@ -24,7 +24,9 @@ For a manual run, open **Actions**, select the workflow, choose **Run workflow**
 
 ## Private stock publisher
 
-The [publisher](../.github/workflows/publish-stock.yml) is off until configured. After a successful refresh on `main`, it downloads one complete inventory artifact, checks both regions using [the same validator](../scripts/stage-inventory.sh) and sends only the regional JSON files to the stock service. A manual run uses the latest successful refresh. Neither path queries stores or publishes the NC catalog.
+The [publisher](../.github/workflows/publish-stock.yml) is off until configured. After a successful refresh on `main`, it downloads one complete inventory artifact, checks both regions using [the same validator](../scripts/stage-inventory.sh) and sends only the regional reports to the stock service. A manual run uses the latest successful refresh. Neither path queries stores or publishes the NC catalog.
+
+Each run is independently restorable. The publisher compresses each report with gzip and checks that the original bytes round-trip. If gzip would increase the size, it sends plain JSON. `X-Content-SHA256` covers the stored bytes. For `application/gzip` uploads, `X-Inventory-SHA256` and `X-Inventory-Length` describe the original JSON. The commit always uses the original digests, keeping the public JSON and conditional requests compatible across formats. Deploy a stock service that accepts both formats before enabling the publisher.
 
 The publishing job requests a short-lived [GitHub OIDC identity](https://docs.github.com/en/actions/reference/security/oidc) scoped to the service origin. The service checks the issuing workflow, repository, owner, branch and audience. No permanent bucket token or new Actions secret is required. The Worker verifies the two SHA-256 digests and promotes the pair together. A missing upload, older run or conflicting retry leaves the last complete pair in place.
 
