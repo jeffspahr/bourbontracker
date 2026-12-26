@@ -220,6 +220,8 @@ type Config struct {
 
 With the [private stock publisher](cloudflare/DEPLOYMENT.md#private-stock-publisher) enabled, a separate job validates a successful pair and publishes it through an authenticated Worker. Once both existing report paths are served from R2, `CASK_WATCH_R2_WEB=true` decouples stock changes from Pages. Frontend pushes and manual releases deploy static assets only. The fallback Pages workflow below applies when that variable is unset.
 
+R2 stores a version of each report under its refresh number. The publisher verifies lossless gzip compression when it reduces the payload. Original JSON hashes identify a complete pair regardless of storage encoding. A new client can read a single version without downloading or replaying earlier reports.
+
 1. Publishes after a successful inventory refresh on `main`, a frontend change on `main`, or a manual run on `main`.
 2. Serializes deployments and reads the current frontend and latest successful `main` inventory after entering the queue. Both regions must come from one snapshot at least as recent as the triggering refresh. Missing or invalid files stop publication.
 3. Injects the Google Maps API key into `index.html`

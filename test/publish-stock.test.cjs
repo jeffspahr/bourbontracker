@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
+const { gunzipSync } = require('node:zlib');
 const publishStock = require('../scripts/publish-stock.cjs');
 
 const origin = 'https://cask-watch-stock.spahrj.workers.dev';
@@ -17,7 +18,7 @@ function fixture(t) {
     return { origin, directory, run: '42' };
 }
 
-test('a single identity publishes exact regional bytes followed by the matching hashes', async t => {
+test('a single identity publishes lossless gzip or smaller plain bytes and commits the original hashes', async t => {
     const input = fixture(t);
     const audiences = [];
     const calls = [];
@@ -33,7 +34,7 @@ test('a single identity publishes exact regional bytes followed by the matching 
     assert.equal(calls.length, 3);
     for (const call of calls) {
         assert.equal(call.headers.Authorization, 'Bearer test');
-        assert.equal(call.headers['Content-Type'], 'application/json');
+        assert.equal(call.headers['Content-Encoding'], undefined);
         assert.equal(call.redirect, 'error');
     }
     const hashes = {};
@@ -43,10 +44,23 @@ test('a single identity publishes exact regional bytes followed by the matching 
         hashes[region] = createHash('sha256').update(bytes).digest('hex');
         assert.equal(calls[i].method, 'PUT');
         assert.equal(calls[i].url, `${origin}/publish/42/${name}`);
-        assert.deepEqual(calls[i].body, bytes);
-        assert.equal(calls[i].headers['X-Content-SHA256'], hashes[region]);
+        const { body, headers } = calls[i];
+        assert.equal(headers['X-Content-SHA256'], createHash('sha256').update(body).digest('hex'));
+        if (region === 'nc') {
+            assert.equal(headers['Content-Type'], 'application/gzip');
+            assert.equal(headers['X-Inventory-SHA256'], hashes[region]);
+            assert.equal(headers['X-Inventory-Length'], String(bytes.length));
+            assert.ok(body.length < bytes.length);
+            assert.deepEqual(gunzipSync(body), bytes);
+        } else {
+            assert.equal(headers['Content-Type'], 'application/json');
+            assert.equal(headers['X-Inventory-SHA256'], undefined);
+            assert.equal(headers['X-Inventory-Length'], undefined);
+            assert.deepEqual(body, bytes);
+        }
     }
     assert.equal(calls[2].method, 'POST');
+    assert.equal(calls[2].headers['Content-Type'], 'application/json');
     assert.equal(calls[2].url, `${origin}/publish/42/commit`);
     assert.deepEqual(JSON.parse(calls[2].body), hashes);
 });
