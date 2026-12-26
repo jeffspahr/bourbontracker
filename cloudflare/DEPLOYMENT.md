@@ -4,6 +4,8 @@
 
 ## Choose a workflow
 
+By default, Pages serves the paired reports together with the web app. The [private stock publisher](#private-stock-publisher) can serve the same two paths independently of a frontend deployment. When that mode is active, use **Publish regional stock** to retry stock publication, and **Deploy to Cloudflare Pages** for frontend updates.
+
 | Goal | Action on `main` | What happens |
 | --- | --- | --- |
 | Update stock and the NC catalog | Run [Refresh Inventory](../.github/workflows/inventory-refresh.yml) or wait for its six-hour schedule | Checks stores and triggers a deployment on success |
@@ -16,9 +18,26 @@ For a manual run, open **Actions**, select the workflow, choose **Run workflow**
 
 1. **Refresh Inventory** downloads the previous successful `main` snapshot. It combines known NC codes with the [state warehouse report](https://abc2.nc.gov/StoresBoards/Stocks) before checking Wake stores. A missing warehouse listing can still have local stock. An unavailable or incomplete report produces a warning and the tracker continues with known codes.
 2. The tracker writes `inventory-va.json` and `inventory-nc.json`. See [catalog handling](../ARCHITECTURE.md#deployment-pipeline).
-3. The refresh saves both regional files and `nc-catalog.json` in one `inventory-<run number>` artifact for 90 days on new uploads, subject to the repository retention limit.
+3. The refresh saves both regional files and `nc-catalog.json` in one `inventory-<run number>` artifact for 90 days on new uploads, subject to the repository retention limit. Signed-in users with repository read access can [download artifacts](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts) independently of Cloudflare Access. Include only public store data in these files.
 4. **Deploy to Cloudflare Pages** serializes production deployments. After entering the queue, it checks out current `main` and downloads the latest successful `main` snapshot. A refresh-triggered deployment requires a snapshot at least as new as its triggering run.
 5. [The staging script](../scripts/stage-inventory.sh) validates both regional arrays and creates `deploy/`. The workflow adds the HTML with its browser Maps key, favicon, logos and social preview. Wrangler uploads only `deploy/`. Keep the repository root, NC catalog, local `config.js` and other working files out of the upload.
+
+## Private stock publisher
+
+The [publisher](../.github/workflows/publish-stock.yml) is off until configured. After a successful refresh on `main`, it downloads one complete inventory artifact, checks both regions using [the same validator](../scripts/stage-inventory.sh) and sends only the regional JSON files to the stock service. A manual run uses the latest successful refresh. Neither path queries stores or publishes the NC catalog.
+
+The publishing job requests a short-lived [GitHub OIDC identity](https://docs.github.com/en/actions/reference/security/oidc) scoped to the service origin. The service checks the issuing workflow, repository, owner, branch and audience. No permanent bucket token or new Actions secret is required. The Worker verifies the two SHA-256 digests and promotes the pair together. A missing upload, older run or conflicting retry leaves the last complete pair in place.
+
+### Enable in stages
+
+1. Provision a private R2 bucket and the authenticated stock service. Keep public bucket access off. The service must require the existing Cloudflare Access login for web reports.
+2. Set the Actions repository **variable** `CASK_WATCH_STOCK_ORIGIN` to `https://cask-watch-stock.spahrj.workers.dev`. This enables the publisher in parallel with the existing Pages deployment. Run **Publish regional stock** on `main` and verify that the accepted run matches the latest successful refresh.
+3. After seeding both reports, route `/inventory-nc.json` and `/inventory-va.json` on the existing Cask Watch hostname to the protected Worker. In a signed-in browser, verify that the same `X-Inventory-Run` is returned on both reports, the map loads, and conditional requests with the matching ETag return 304. Verify that a signed-out browser still reaches Access.
+4. Only then set `CASK_WATCH_R2_WEB` to `true` and run **Deploy to Cloudflare Pages**. The web app keeps its two existing URLs. Future inventory refreshes update R2 without redeploying the frontend. Both regional files stay out of Pages assets, which have a [25 MiB per-file limit](https://developers.cloudflare.com/pages/platform/limits/).
+
+### Roll back
+
+While both reports fit on Pages, clear `CASK_WATCH_R2_WEB` and manually redeploy Pages. Verify that both validated files were staged successfully before removing the two Worker report routes. Leave Access enabled. Clearing `CASK_WATCH_STOCK_ORIGIN` pauses new publications without deleting the last pair. If either report exceeds the Pages limit, keep routing to the working Worker version and roll back its code independently.
 
 ## Configure a new environment
 

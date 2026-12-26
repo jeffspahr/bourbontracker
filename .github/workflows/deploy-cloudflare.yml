@@ -26,7 +26,8 @@ jobs:
     if: >-
       github.ref == 'refs/heads/main' &&
       (github.event_name != 'workflow_run' ||
-       (github.event.workflow_run.conclusion == 'success' &&
+       (vars.CASK_WATCH_R2_WEB != 'true' &&
+        github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.head_repository.full_name == github.repository))
     concurrency:
       group: cask-watch-production
@@ -40,6 +41,7 @@ jobs:
           ref: refs/heads/main
 
       - name: Download latest inventory artifacts
+        if: vars.CASK_WATCH_R2_WEB != 'true'
         uses: dawidd6/action-download-artifact@v28
         with:
           workflow: inventory-refresh.yml
@@ -50,9 +52,18 @@ jobs:
           path: snapshots
 
       - name: Verify both regions from the same successful refresh
+        if: vars.CASK_WATCH_R2_WEB != 'true'
         env:
           MIN_RUN: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.run_number || 0 }}
         run: bash scripts/stage-inventory.sh
+
+      - name: Stage only the frontend when the protected stock routes are active
+        if: vars.CASK_WATCH_R2_WEB == 'true'
+        env:
+          STOCK_ORIGIN: ${{ vars.CASK_WATCH_STOCK_ORIGIN }}
+        run: |
+          test "$STOCK_ORIGIN" = 'https://cask-watch-stock.spahrj.workers.dev'
+          mkdir deploy
 
       - name: Prepare deployment with embedded API key
         run: |

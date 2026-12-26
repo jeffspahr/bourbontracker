@@ -1,0 +1,66 @@
+name: Publish regional stock
+
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: ['Refresh Inventory']
+    branches: [main]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: read
+  id-token: write
+
+jobs:
+  publish:
+    if: >-
+      vars.CASK_WATCH_STOCK_ORIGIN != '' &&
+      github.repository == 'jeffspahr/bourbontracker' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.head_branch == 'main'))
+    concurrency:
+      group: cask-watch-stock
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+
+      # Resolve after queuing, including for a manual retry or delayed completion.
+      - name: Validate the latest successful refresh
+        id: stock
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MIN_RUN: ${{ github.event.workflow_run.run_number || 0 }}
+        shell: bash
+        run: |
+          refresh=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow inventory-refresh.yml \
+            --branch main --status success --limit 1 --json databaseId,number \
+            --jq '.[0] | [.databaseId, .number] | @tsv')
+          read -r id number <<< "$refresh"
+          [[ "$id" =~ ^[1-9][0-9]*$ && "$number" =~ ^[1-9][0-9]*$ ]] || exit 1
+          gh run download "$id" --repo "$GITHUB_REPOSITORY" --name "inventory-$number" \
+            --dir "snapshots/inventory-$number"
+          bash scripts/stage-inventory.sh
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+
+      - name: Publish the validated pair with GitHub OIDC
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          STOCK_ORIGIN: ${{ vars.CASK_WATCH_STOCK_ORIGIN }}
+          STOCK_RUN: ${{ steps.stock.outputs.number }}
+        with:
+          script: |
+            const publishStock = require('./scripts/publish-stock.cjs')
+            await publishStock({
+              origin: process.env.STOCK_ORIGIN,
+              run: process.env.STOCK_RUN,
+              getIDToken: audience => core.getIDToken(audience)
+            })

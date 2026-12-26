@@ -218,6 +218,8 @@ type Config struct {
 
 ### Frontend deployment
 
+With the [private stock publisher](cloudflare/DEPLOYMENT.md#private-stock-publisher) enabled, a separate job validates a successful pair and publishes it through an authenticated Worker. Once both existing report paths are served from R2, `CASK_WATCH_R2_WEB=true` decouples stock changes from Pages. Frontend pushes and manual releases deploy static assets only. The fallback Pages workflow below applies when that variable is unset.
+
 1. Publishes after a successful inventory refresh on `main`, a frontend change on `main`, or a manual run on `main`.
 2. Serializes deployments and reads the current frontend and latest successful `main` inventory after entering the queue. Both regions must come from one snapshot at least as recent as the triggering refresh. Missing or invalid files stop publication.
 3. Injects the Google Maps API key into `index.html`
@@ -225,6 +227,7 @@ type Config struct {
 
 **Key Files**:
 - `.github/workflows/inventory-refresh.yml`: Inventory refresh workflow
+- `.github/workflows/publish-stock.yml`: Paired report publishing using GitHub OIDC
 - `scripts/prepare-inventory.sh` restores the cache and builds the catalog. Run `bash test/prepare-inventory.sh` with jq to test it offline.
 - `.github/workflows/deploy-cloudflare.yml`: Frontend deploy workflow
 - `scripts/stage-inventory.sh` checks the snapshot number and both regional files before staging them. Run `bash test/stage-inventory.sh` with jq to test it offline.
