@@ -13,28 +13,11 @@ import (
 	"github.com/jeffspahr/bourbontracker/pkg/tracker"
 )
 
-type observation struct {
-	Board       string       `json:"board"`
-	ObservedAt  time.Time    `json:"observedAt"`
-	ProductID   string       `json:"productId"`
-	ProductName string       `json:"productName"`
-	Listing     string       `json:"listing"`
-	Status      string       `json:"status"`
-	PriceCents  int          `json:"priceCents,omitempty"`
-	Stores      []storeCount `json:"stores,omitempty"`
-}
-
-type storeCount struct {
-	ID       string `json:"id"`
-	Quantity int    `json:"quantity"`
-	MixedUse bool   `json:"mixedUse,omitempty"`
-}
-
 // Do not invent a per-store zero for a board-wide response or a missing PLU.
-func observe(product nc.Product, status int, rows []tracker.InventoryItem) observation {
-	o := observation{
+func observe(product nc.Product, status int, rows []tracker.InventoryItem) nc.Observation {
+	o := nc.Observation{
 		Board: "Durham", ObservedAt: time.Now().UTC(), ProductID: product.NCCode,
-		ProductName: productName(product), Listing: product.ListingType, Status: "out_of_stock",
+		ProductName: product.DisplayName(), Listing: product.ListingType, Status: "out_of_stock",
 	}
 	if status == http.StatusNotFound {
 		o.Status = "not_listed"
@@ -45,7 +28,7 @@ func observe(product nc.Product, status int, rows []tracker.InventoryItem) obser
 		if row.Quantity > 0 {
 			o.Status = "stocked"
 		}
-		o.Stores = append(o.Stores, storeCount{row.StoreID, row.Quantity, row.MixedUse})
+		o.Stores = append(o.Stores, nc.StoreCount{ID: row.StoreID, Quantity: row.Quantity, MixedUse: row.MixedUse})
 	}
 	return o
 }

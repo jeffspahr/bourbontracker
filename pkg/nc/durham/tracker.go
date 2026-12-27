@@ -14,7 +14,7 @@ import (
 type Tracker struct {
 	*nc.Watch
 	client       *http.Client
-	observations []observation
+	observations []nc.Observation
 }
 
 var _ tracker.Tracker = (*Tracker)(nil)
