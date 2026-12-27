@@ -1024,6 +1024,80 @@ function durhamCheck(productId, status) {
     return { productId, productName: `Bottle ${productId}`, status, observedAt: '2026-12-27T00:00:00Z' };
 }
 
+test('embedded Durham inventory supplements a successful Wake report without additional requests', async () => {
+    assert.equal(html.split('<script type="application/json" id="nc-board-stock">[]</script>').length, 2);
+    const calls = [];
+    let failNC = false;
+    const app = application(async url => {
+        calls.push(url);
+        if (url === 'inventory-va.json') return response([inventoryItem('VA', '00001')]);
+        if (failNC) throw new Error('NC unavailable');
+        return response([ncRow('Wake', '00001', '1')]);
+    });
+    app.getElement('durham-watch').textContent = JSON.stringify([
+        durhamCheck('00001', 'stocked'), durhamCheck('00002', 'out_of_stock')
+    ]);
+    app.getElement('nc-board-stock').textContent = JSON.stringify([
+        ncRow('Durham', '00001', '1', { 'bt.board': 'Durham', 'bt.quantity': 7 }),
+        ncRow('Durham', '00001', '10', { 'bt.mixedUse': true })
+    ]);
+    await app.run("selectedRegion = 'NC'; loadInventory()");
+    assert.deepEqual(app.getElement('board-select').children.map(o => o.value), ['all', 'Durham', 'Wake']);
+    assert.equal(app.getElement('total-items').textContent, '10');
+    assert.equal(app.getElement('other-counts').textContent, '3');
+    assert.equal(app.getElement('stores-count').textContent, '3');
+    app.getElement('board-select').value = 'Durham';
+    app.run('filterByBoard()');
+    assert.equal(app.getElement('total-items').textContent, '7');
+    assert.match(app.getElement('coverage-title').textContent, /2 watched · 1 reporting stock/);
+    assert.deepEqual(calls, ['inventory-nc.json']);
+    for (const [region, failed, count] of [['VA', false, 1], ['all', true, 1], ['NC', true, 0], ['all', false, 4], ['NC', false, 3]]) {
+        failNC = failed;
+        app.getElement('region-select').value = region;
+        await app.run('filterByRegion()');
+        assert.equal(app.run('allInventory.length'), count);
+        assert.equal(app.getElement('durham-coverage').hidden, failed || region === 'VA');
+    }
+    assert.equal(calls.length, 8);
+});
+
+test('a fetched Durham report supersedes every embedded store for that board', async () => {
+    const app = application(async () => response([ncRow('Wake', '00001', '1'), ncRow('Durham', '00001', '1')]));
+    app.getElement('durham-watch').textContent = JSON.stringify([durhamCheck('00001', 'stocked')]);
+    app.getElement('nc-board-stock').textContent = JSON.stringify([
+        ncRow('Durham', '00001', '1', { 'bt.quantity': 40 }), ncRow('Durham', '00001', '2')
+    ]);
+    await app.run("selectedRegion = 'NC'; loadInventory()");
+    assert.equal(app.run('allInventory.length'), 2);
+    assert.equal(app.getElement('total-items').textContent, '6');
+    assert.equal(app.getElement('durham-coverage').hidden, false);
+});
+
+test('invalid, duplicated or unmatched embedded rows leave Wake available by itself', async () => {
+    const row = ncRow('Durham', '00001', '1');
+    const watch = JSON.stringify([durhamCheck('00001', 'stocked')]);
+    const invalid = ['{', 'null', '[null]', ...[
+        [row, row], [row, { ...row, 'bt.storeId': '2', 'bt.quantity': 0 }],
+        [{ ...row, 'bt.mixedUse': 'true' }], [{ ...row, 'bt.state': 'VA' }],
+        [{ ...row, 'bt.county': 'Wake' }], [{ ...row, 'bt.county': 'Wake', 'bt.board': 'Durham' }],
+        [{ ...row, 'bt.board': 'New Hanover' }], [{ ...row, 'bt.productId': '00002' }]
+    ].map(rows => JSON.stringify(rows))];
+    const valid = JSON.stringify([row]);
+    for (const [data, summary] of [
+        ...invalid.map(data => [data, watch]), [valid, '[]'], [valid, '{'],
+        [valid, JSON.stringify([durhamCheck('00001', 'not_listed')])]
+    ]) {
+        const app = application(async () => response([ncRow('Wake', '00001', '1')]));
+        app.getElement('durham-watch').textContent = summary;
+        app.getElement('nc-board-stock').textContent = data;
+        await app.run("selectedRegion = 'NC'; loadInventory()");
+        assert.equal(app.getElement('error').hidden, true);
+        assert.equal(app.getElement('durham-coverage').hidden, true);
+        assert.equal(app.getElement('total-items').textContent, '3');
+        assert.deepEqual(app.getElement('board-select').children.map(o => o.value), ['all', 'Wake']);
+    }
+});
+
 test('Durham coverage counts checked products, keeps mixed quantities separate and displays check times locally', async () => {
     assert.equal(html.split('<script type="application/json" id="durham-watch">[]</script>').length, 2);
     const watch = Array.from({ length: 15 }, (_, i) => durhamCheck(String(i + 1).padStart(5, '0'),

@@ -1,6 +1,6 @@
 # North Carolina ABC board coverage
 
-Cask Watch groups North Carolina rows in one regional file. Select **North Carolina** and choose an **ABC board** when multiple boards are covered. The picker, list, map and totals filter the saved file locally. A missing result can mean a board did not check that bottle. Switching boards keeps the selected bottle visible even when the new board has no report.
+Cask Watch combines local board results under North Carolina. The production Wake and Virginia reports remain compatible with clients that only support those regions. The website adds the small Durham stock and watchlist from the same numbered refresh. Select **North Carolina** and choose an **ABC board** when multiple boards are covered. The picker, list, map and totals filter the saved file locally. A missing result can mean a board did not check that bottle. Switching boards keeps the selected bottle visible even when the new board has no report.
 
 ## Coverage reviewed December 26, 2026
 
@@ -37,7 +37,7 @@ go build -o tracker ./cmd/tracker
 ./tracker -va=false -nc-boards durham -nc-watch 18366,27127 -output-nc durham-pilot.json
 ```
 
-For the regular regional file, use `./tracker -va=false -nc-boards wake,durham`. The existing `-wake` flag still selects Wake. Virginia defaults to enabled unless `-va=false` is supplied. Use `-nc-products` to choose a merged catalog. A cold Wake run checks the full catalog and can take over an hour.
+For a combined local NC file, use `./tracker -va=false -nc-boards wake,durham`. The existing `-wake` flag still selects Wake. Virginia defaults to enabled unless `-va=false` is supplied. Use `-nc-products` to choose a merged catalog. A cold Wake run checks the full catalog and can take over an hour.
 
 - Durham defaults to the [15-code watchlist](../cmd/tracker/durham-watch.txt). A custom comma-separated list of up to 24 distinct five-digit catalog codes replaces it. Keep leading zeros. Explicit unknown codes stop before network access. Wake always uses its full catalog.
 - Each board caches both stocked and explicitly empty checks. Listed products are reused for 24 hours. Other products are reused for one hour on Wake and six hours on Durham. New codes and listing changes require new checks.
@@ -70,7 +70,7 @@ Supply an existing export directory with `<code>.search.json` for each selected 
 
 The importer checks board 070, matching codes, store IDs and streets, positive counts, dates and totals. It skips records explicitly excluded from retail. Unknown stores, missing details and inconsistent totals fail the import. The source's `ModifiedOn` date appears as `bt.sourceDate`. Reimporting a file cannot refresh that date. For combined local output, include the same import directory and the desired live boards in a single run.
 
-The [FY2026 audit, PDF pp. 56–59](https://www.newhanovercountyabc.com/wp-content/uploads/2026/09/FY26-Audit.pdf#page=56) separates retail sales (#101) and permit sales (#103) at 523 S. 17th St. Store #111 at 4840 Carolina Beach Rd. reports both. The audit leaves the split of search results unclear, so the importer keeps search IDs `001` and `011` under **To verify** and rejects audit IDs. The [quarterly price list, p. 22](https://www.newhanovercountyabc.com/wp-content/uploads/2026/11/11.2026-Quarterly-Price-List.pdf#page=22) confirms 1792 Full Proof Single Barrel Select (19-531) at $49.95. Store quantities still require dated records.
+The [FY2026 audit, PDF pp. 56–59](https://www.newhanovercountyabc.com/wp-content/uploads/2026/09/FY26-Audit.pdf#page=56) separates retail sales (#101) and permit sales (#103) at 523 S. 17th St. Store #111 at 4840 Carolina Beach Rd. reports both. The audit leaves the split of search results unclear, so the importer keeps search IDs `001` and `011` under **To verify** and rejects audit IDs. The [quarterly price list, p. 22](https://www.newhanovercountyabc.com/wp-content/uploads/2026/11/11.2026-Quarterly-Price-List.pdf#page=22) confirms 1792 Full Proof Single Barrel Select (19-531) at $49.95. The [Commission’s May entry](https://abc2.nc.gov/Pricing/ViewItemDetails/170009) for code 27107 matches the board’s 750 ml Elijah Craig barrel at $74.95, with a different proof. Keep the specific barrel details separate. Store quantities still require dated records.
 
 ## Rollout and access restrictions
 

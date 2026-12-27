@@ -1019,6 +1019,7 @@
     </main>
 
     <script type="application/json" id="durham-watch">[]</script>
+    <script type="application/json" id="nc-board-stock">[]</script>
     <script>
         let map;
         let markers = [];
@@ -1062,7 +1063,7 @@
             out_of_stock: 'Zero stock reported'
         };
 
-        function readDurhamWatch(ncRows) {
+        function readDurhamWatch(durhamRows) {
             let watch;
             try {
                 watch = JSON.parse(document.getElementById('durham-watch')?.textContent || '[]');
@@ -1072,7 +1073,7 @@
             if (!Array.isArray(watch) || !watch.length || watch.length > 24) return [];
             const seen = new Set();
             // Pages and stock may update separately. Never show a stale list that contradicts the report.
-            const stocked = new Set(ncRows.filter(row => boardName(row) === 'Durham').map(row => row['bt.productId']));
+            const stocked = new Set(durhamRows.map(row => row['bt.productId']));
             for (const row of watch) {
                 if (typeof row?.productId !== 'string' || !/^\d{5}$/.test(row.productId) || seen.has(row.productId) ||
                     typeof row.productName !== 'string' || !row.productName.trim() ||
@@ -1086,6 +1087,32 @@
             }
             if (stocked.size) return [];
             return watch.sort((a, b) => Number(b.status === 'stocked') - Number(a.status === 'stocked'));
+        }
+
+        function loadDurhamBoard(ncRows) {
+            // A regional report containing Durham takes precedence over the entire embedded board.
+            const fetched = ncRows.filter(row => boardName(row) === 'Durham');
+            if (fetched.length) {
+                durhamWatch = readDurhamWatch(fetched);
+                return;
+            }
+
+            let extra;
+            try {
+                const data = document.getElementById('nc-board-stock')?.textContent || '[]';
+                extra = validateInventory('NC', JSON.parse(data));
+            } catch {
+                return; // Invalid optional board data must leave the regional report usable.
+            }
+            const seen = new Set();
+            for (const row of extra) {
+                if (boardName(row) !== 'Durham' || (row['bt.county'] && row['bt.county'] !== 'Durham')) return;
+                const key = JSON.stringify([row['bt.productId'], row['bt.storeId']]);
+                if (seen.has(key)) return;
+                seen.add(key);
+            }
+            durhamWatch = readDurhamWatch(extra);
+            if (durhamWatch.length && extra.length) allInventory = allInventory.concat(extra);
         }
 
         function renderDurhamWatch() {
@@ -1116,7 +1143,6 @@
         function configureBoards(ncLoaded) {
             const ncRows = allInventory.filter(item => item['bt.state'] === 'NC');
             const names = new Set(ncRows.map(boardName).filter(Boolean));
-            durhamWatch = ncLoaded ? readDurhamWatch(ncRows) : [];
             if (durhamWatch.length) names.add('Durham');
             renderDurhamWatch();
             const boards = [...names].sort();
@@ -1291,7 +1317,10 @@
         async function fetchRegion(region, signal) {
             const response = await fetch(`inventory-${region.toLowerCase()}.json`, { signal });
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
-            const items = await response.json();
+            return validateInventory(region, await response.json());
+        }
+
+        function validateInventory(region, items) {
             if (!Array.isArray(items) || items.some(item =>
                 item?.['bt.state'] !== region ||
                 ['bt.productName', 'bt.storeAddress', 'bt.county', 'bt.board'].some(field =>
@@ -1417,7 +1446,9 @@
                 }
 
                 allInventory = available.flatMap(result => result.value);
-                configureBoards(results[regions.indexOf('NC')]?.status === 'fulfilled');
+                const nc = results[regions.indexOf('NC')];
+                if (nc?.status === 'fulfilled') loadDurhamBoard(nc.value);
+                configureBoards(nc?.status === 'fulfilled');
                 populateProductSelector();
                 updateFreshness();
                 applyFilters();

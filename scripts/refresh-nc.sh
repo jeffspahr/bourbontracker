@@ -14,8 +14,8 @@ esac
 if [[ ${DURHAM_ONLY:-false} == true ]]; then
   # Require a verified pair before making a single new lookup.
   bash "$root/scripts/stage-inventory.sh"
-  jq -e 'any(.[]; (.["bt.board"] // .["bt.county"]) == "Wake")' deploy/inventory-nc.json >/dev/null
-  cp deploy/inventory-va.json .
+  jq -e 'length > 0 and all(.[]; .["bt.county"] == "Wake" and (.["bt.board"] // "Wake") == "Wake")' deploy/inventory-nc.json >/dev/null
+  cp deploy/inventory-{nc,va}.json .
 fi
 
 if [[ ${NC_BOARDS:-wake} == wake,durham ]]; then
@@ -42,19 +42,11 @@ if [[ ${NC_BOARDS:-wake} == wake,durham ]]; then
     if [[ ${DURHAM_ONLY:-false} == true ]]; then exit 1; fi
     echo "::warning::Durham unavailable. Preserving prior observations with original timestamps."
     if [[ -s refresh-cache/durham-watch.json ]]; then cp refresh-cache/durham-watch.json .; fi
-    # On a failed first scan there is no Durham inventory to publish.
-    if [[ ! -e inventory-durham.json ]]; then echo '[]' > inventory-durham.json; fi
   fi
 fi
 
-if [[ ${DURHAM_ONLY:-false} == true ]]; then
-  jq -c '[.[] | select((.["bt.board"] // .["bt.county"]) != "Durham")]' deploy/inventory-nc.json > inventory-nc.json
-else
+# Existing stock clients require every row in inventory-nc.json to be Wake.
+# Pages adds Durham as a separate small board snapshot with its own timestamps.
+if [[ ${DURHAM_ONLY:-false} != true ]]; then
   ./bin/tracker -va=false -nc-boards wake -nc-products nc-catalog.json
-fi
-if [[ ${NC_BOARDS:-wake} == wake,durham ]]; then
-  jq -ecs 'if length == 2 and (.[1] | type == "array" and all(.[];
-    .["bt.state"] == "NC" and .["bt.board"] == "Durham" and .["bt.quantity"] > 0))
-    then add else error("invalid Durham stock") end' inventory-nc.json inventory-durham.json > merged-nc.json
-  mv merged-nc.json inventory-nc.json
 fi

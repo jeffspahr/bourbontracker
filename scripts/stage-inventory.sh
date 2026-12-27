@@ -36,4 +36,6 @@ for region in va nc; do
 done
 
 mkdir deploy
-cp "${snapshots[0]}"/inventory-{va,nc}.json deploy/
+if [[ ${R2_WEB:-false} != true ]]; then
+  cp "${snapshots[0]}"/inventory-{va,nc}.json deploy/
+fi

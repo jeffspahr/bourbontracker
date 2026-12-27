@@ -110,5 +110,6 @@ jobs:
             inventory-nc.json
             nc-catalog.json
             durham-watch.json
+            inventory-durham.json
           if-no-files-found: error
           retention-days: 90
