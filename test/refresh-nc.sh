@@ -18,7 +18,7 @@ echo "$*" >> calls
 [[ $1 == -va=false && $2 == -nc-boards ]]
 case $3 in
   durham)
-    [[ $6 == -nc-watch && $7 == 00026,18366,20195 && $8 == -output-nc && $9 == inventory-durham.json && ${10} == -nc-history-dir && ${11} == refresh-cache ]]
+    [[ $6 == -nc-watch && $7 == "$NC_WATCH" && $8 == -output-nc && $9 == inventory-durham.json && ${10} == -nc-history-dir && ${11} == refresh-cache ]]
     if [[ ${DENIED:-} == true ]]; then exit 1; fi
     if [[ -f inventory-durham.json ]]; then exit 0; fi
     cat > inventory-durham.json <<'JSON'
@@ -137,12 +137,19 @@ cmp durham-watch.json first-watch.json
 cmp refresh-cache/durham-history.jsonl first-history.jsonl
 jq -e 'length == 1 and .[0]["bt.quantity"] == 7' inventory-nc.json >/dev/null
 rm inventory-durham.json durham-watch.json
-DENIED=true refresh
+# An interrupted check may have requested a different watch. Keep the last
+# complete watch, and reject it if a store no longer matches its history.
+NC_WATCH=18366 DENIED=true refresh
 cmp durham-watch.json first-watch.json
 cmp refresh-cache/durham-history.jsonl first-history.jsonl
 cmp inventory-durham.json first-stock.json
 jq -e 'length == 1 and .[0]["bt.county"] == "Wake"' inventory-nc.json >/dev/null
 rm inventory-durham.json durham-watch.json
+jq -c 'if .status == "stocked" then .stores[1].quantity=3 else . end' first-history.jsonl > refresh-cache/durham-history.jsonl
+if DENIED=true refresh >log 2>&1; then echo 'Published a partial Durham fallback'; exit 1; fi
+grep -Fq 'Durham history and store counts disagree' log
+cp first-history.jsonl refresh-cache/durham-history.jsonl
+rm -f inventory-durham.json durham-watch.json
 NC_BOARDS=wake NC_WATCH= refresh
 [[ ! -f durham-watch.json ]]
 jq -e 'length == 1 and .[0]["bt.county"] == "Wake"' inventory-nc.json >/dev/null
