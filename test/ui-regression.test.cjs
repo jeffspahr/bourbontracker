@@ -237,6 +237,54 @@ test('empty filtered results retain inventory freshness without displaying Inval
     assert.doesNotMatch(String(app.getElement('last-updated').textContent), /Invalid Date/);
 });
 
+test('the latest NC check cannot hide an older Virginia report, including after filtering', async () => {
+    const va = { ...inventoryItem('VA', 'va-only'), '@timestamp': '2026-12-26T21:12:36.563351407Z' };
+    const wake = { ...inventoryItem('NC', 'wake-only'), '@timestamp': '2026-12-27T13:57:33Z' };
+    const app = application(async url => response([url.includes('-va.') ? va : wake]));
+    app.run("Date.now = () => Date.parse('2026-12-27T15:00:00Z')");
+    const note = app.getElement('va-stock-notice');
+    await app.run('loadInventory()');
+    const lastVA = app.getElement('last-updated').textContent;
+    assert.equal(note.hidden, false);
+    assert.ok(note.textContent.includes(lastVA));
+    app.getElement('region-select').value = 'all';
+    await app.run('filterByRegion()');
+    assert.equal(app.getElement('freshness-label').textContent, 'Latest check:');
+    assert.notEqual(app.getElement('last-updated').textContent, lastVA);
+    app.run("toggleProduct('VA:va-only')");
+    assert.equal(note.hidden, false);
+    assert.ok(note.textContent.includes(lastVA));
+    assert.match(note.textContent, /Virginia.*Call/);
+    assert.equal(app.getElement('total-items').textContent, '3');
+    app.getElement('region-select').value = 'NC';
+    await app.run('filterByRegion()');
+    assert.equal(note.hidden, true);
+    assert.equal(note.textContent, '');
+    app.getElement('region-select').value = 'VA';
+    va['@timestamp'] = '2026-12-27T03:00:00Z';
+    await app.run('filterByRegion()');
+    assert.equal(note.hidden, false);
+    va['@timestamp'] = '2026-12-27T03:00:01Z';
+    await app.run('loadInventory()');
+    assert.equal(note.hidden, true);
+});
+
+test('Virginia warnings handle missing, invalid and future times and clear on empty loads', () => {
+    const app = application();
+    app.run("Date.now = () => Date.parse('2026-12-27T15:00:00Z')");
+    const note = app.getElement('va-stock-notice');
+    for (const stamp of [null, undefined, 'invalid', '2027-01-01T00:00:00Z']) {
+        app.context.va = { ...inventoryItem('VA', 'va-only'), '@timestamp': stamp };
+        app.run('allInventory = [va]; updateFreshness()');
+        assert.equal(note.hidden, false);
+        assert.match(note.textContent, /Virginia.*unavailable/);
+        assert.doesNotMatch(note.textContent, /Invalid Date|1970/);
+        assert.equal(app.getElement('last-updated').textContent, 'Not available');
+    }
+    app.run('allInventory = []; updateFreshness()');
+    assert.equal(note.hidden, true);
+});
+
 test('stores with identical IDs in different states count separately', () => {
     const app = application(async () => response([]));
     app.context.fixture = [
@@ -358,6 +406,7 @@ test('All Regions shows partial results, identifies failed sources and recovers 
         await app.run('loadInventory()');
         assert.equal(app.getElement('partial-results').hidden, false);
         assert.match(app.getElement('partial-message').textContent, /Virginia/);
+        assert.equal(app.getElement('va-stock-notice').hidden, true);
         assert.equal(String(app.getElement('total-items').textContent), '3');
         assert.equal(app.getElement('error').hidden, true);
         broken = false;

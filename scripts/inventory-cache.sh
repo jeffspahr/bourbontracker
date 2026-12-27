@@ -53,8 +53,8 @@ restore_cache() {
 }
 
 save_cache() {
-  # A failed NC attempt must not overwrite a previously usable stock/catalog pair.
-  if [[ $1 == success ]]; then
+  # A Durham-only run may be carrying older published Wake rows than the cache.
+  if [[ $1 == success && ${DURHAM_ONLY:-false} != true && ${CACHED_ONLY:-false} != true ]]; then
     cp inventory-nc.json nc-catalog.json refresh-cache/
   fi
   cp inventory-checks.state refresh-cache/
