@@ -68,16 +68,11 @@ jobs:
           mkdir -p deploy
 
       - name: Prepare deployment with embedded API key
-        env:
-          VA_PAUSED: ${{ vars.VA_REFRESH_ENABLED != 'true' }}
         run: |
           # Copy static files
           cp favicon.svg social-preview.svg logo*.svg deploy/
           # Inject API key directly into index.html (bypasses Cloudflare Access issue)
           sed 's|<script src="config.js".*</script>|<script>const GOOGLE_MAPS_API_KEY = "${{ secrets.GOOGLE_MAPS_API_KEY }}"; loadGoogleMaps();</script>|' index.html > deploy/index.html
-          # Apply the same policy to static and protected reports.
-          sed -i "s/data-va-paused=\"false\"/data-va-paused=\"$VA_PAUSED\"/" deploy/index.html
-          grep -q "data-va-paused=\"$VA_PAUSED\"" deploy/index.html
           # Include the small board report even when the two regional files come from R2.
           for watch in snapshots/inventory-*/durham-watch.json; do
             if [[ -f "$watch" ]]; then node scripts/embed-watch.cjs deploy/index.html "$watch"; fi

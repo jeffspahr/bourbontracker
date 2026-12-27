@@ -58,11 +58,13 @@ if [[ -n "$previous" && -f "$previous/nc-catalog.json" ]]; then
   layers+=("$previous/nc-catalog.json")
 fi
 
-if [[ ${CACHE_ONLY:-false} == true ]]; then
-  # Republish the exact completed scan. Never bootstrap a recovery from an
-  # older successful pair or change its catalog during a frontend release.
-  [[ $previous == refresh-cache ]] || { echo "::error::Missing completed NC cache."; exit 1; }
-  cp refresh-cache/nc-catalog.json nc-catalog.json
+# A recovery must use the completed scan and catalog, never a fallback or a new merge.
+if [[ ${CACHED_ONLY:-false} == true ]]; then
+  if [[ $previous != refresh-cache || ! -s refresh-cache/nc-catalog.json ]]; then
+    echo "::error::No complete NC scan in the refresh cache."
+    exit 1
+  fi
+  cp refresh-cache/nc-catalog.json .
   exit 0
 fi
 

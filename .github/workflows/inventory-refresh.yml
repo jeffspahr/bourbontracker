@@ -7,8 +7,8 @@ on:
         description: Refresh Durham and preserve published Wake and Virginia observations
         type: boolean
         default: false
-      cache_only:
-        description: Publish the completed NC cache with the previous Virginia report without provider requests
+      cached_only:
+        description: Recover the completed NC scan with the last published Virginia report, without store requests
         type: boolean
         default: false
   schedule:
@@ -29,22 +29,20 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     env:
-      CACHE_ONLY: ${{ inputs.cache_only || false }}
+      CACHED_ONLY: ${{ inputs.cached_only || false }}
       DURHAM_ONLY: ${{ inputs.durham_only || false }}
-      # Virginia disallows the current inventory path. Resume only after review.
-      VA_PAUSED: ${{ vars.VA_REFRESH_ENABLED != 'true' }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
 
       - name: Set up Go
-        if: ${{ !inputs.cache_only }}
+        if: ${{ !inputs.cached_only }}
         uses: actions/setup-go@v7
         with:
           go-version: '1.25'
 
       - name: Build tracker and NC scraper
-        if: ${{ !inputs.cache_only }}
+        if: ${{ !inputs.cached_only }}
         run: go build -o bin/ ./cmd/tracker ./cmd/nc-scraper
 
       - name: Restore checks and the last completed NC scan
@@ -53,8 +51,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/inventory-cache.sh restore
 
-      - name: Restore the last successful pair for paused regions or first use
-        if: inputs.cache_only || inputs.durham_only || env.VA_PAUSED == 'true' || hashFiles('refresh-cache/inventory-nc.json') == ''
+      # Virginia ABC disallows the inventory path. Retain its last dated report.
+      - name: Download the last successful regional pair
         uses: dawidd6/action-download-artifact@v28
         with:
           workflow: inventory-refresh.yml
@@ -66,8 +64,11 @@ jobs:
           path: snapshots
           if_no_artifact_found: fail
 
+      - name: Validate the last published pair
+        run: bash scripts/stage-inventory.sh
+
       - name: Fetch NC warehouse report
-        if: ${{ !inputs.durham_only && !inputs.cache_only }}
+        if: ${{ !inputs.durham_only && !inputs.cached_only }}
         # A network or format change must not prevent checking known products.
         run: ./bin/nc-scraper -output nc-report.json
         continue-on-error: true
@@ -75,23 +76,20 @@ jobs:
       - name: Restore inventory and merge NC catalogs
         run: bash scripts/prepare-inventory.sh
 
-      - name: Refresh selected NC boards
+      - name: Assemble NC reports and retain dated Virginia stock
         id: nc
         env:
           NC_BOARDS: ${{ vars.NC_BOARDS || 'wake' }}
           NC_WATCH: ${{ vars.NC_WATCH }}
-        run: bash scripts/refresh-nc.sh
+        run: |
+          bash scripts/refresh-nc.sh
+          bash scripts/stage-inventory.sh --check-refresh
         # A cold Wake scan is serialized at one request per second.
         timeout-minutes: 165
 
-      - name: Refresh Virginia
-        if: ${{ !inputs.durham_only && !inputs.cache_only && env.VA_PAUSED == 'false' }}
-        run: ./bin/tracker -va
-        timeout-minutes: 60
-
-      - name: Preserve restrictions and completed NC work even if Virginia failed
+      - name: Preserve restrictions and completed NC work
         id: cache
-        if: ${{ always() && steps.restore.outcome == 'success' && (!inputs.cache_only || steps.nc.outcome == 'success') }}
+        if: ${{ always() && !inputs.cached_only && steps.restore.outcome == 'success' }}
         run: bash scripts/inventory-cache.sh save "${{ steps.nc.outcome }}"
 
       - name: Save refresh cache
