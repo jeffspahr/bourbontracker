@@ -29,6 +29,7 @@ cat > snapshots/inventory-42/inventory-nc.json <<'JSON'
   {"bt.state":"NC","bt.county":"Durham","bt.board":"Durham","bt.productId":"00003","bt.productName":"Only in cache","bt.listingType":"Limited","bt.quantity":2}
 ]
 JSON
+if CACHED_ONLY=true prepare >log 2>&1; then echo 'Recovered without a completed NC scan'; exit 1; fi
 prepare
 cmp inventory-nc.json snapshots/inventory-42/inventory-nc.json
 [[ ! -e inventory-va.json.previous && ! -e inventory-nc.json.previous ]]
@@ -175,6 +176,11 @@ start_run retry
 GITHUB_RUN_ATTEMPT=2 cache restore
 cmp inventory-checks.state ../initial/inventory-checks.state
 cp -R ../legacy/snapshots .
+cp ../legacy/nc-products.json nc-report.json
+CACHED_ONLY=true prepare
+cmp inventory-nc.json ../initial/inventory-nc.json
+cmp nc-catalog.json ../initial/nc-catalog.json
+rm nc-report.json
 prepare
 cmp inventory-nc.json ../initial/inventory-nc.json
 cmp nc-catalog.json ../initial/nc-catalog.json
@@ -186,6 +192,10 @@ cache save failure
 cmp refresh-cache/inventory-nc.json ../initial/inventory-nc.json
 cmp refresh-cache/nc-catalog.json ../initial/nc-catalog.json
 cmp refresh-cache/inventory-checks.state inventory-checks.state
+# A successful partial refresh must still preserve the latest completed Wake work.
+DURHAM_ONLY=true cache save success
+cmp refresh-cache/inventory-nc.json ../initial/inventory-nc.json
+cmp refresh-cache/nc-catalog.json ../initial/nc-catalog.json
 
 for broken in missing-stock missing-catalog malformed-stock; do
   start_run "$broken"

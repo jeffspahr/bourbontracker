@@ -127,3 +127,6 @@ module.exports = async function publishStock({
     // A retry can add Durham to the same run without changing either original digest.
     await send('POST', 'commit', JSON.stringify(hashes));
 };
+
+// Validate the same optional board before the refresh becomes a published candidate.
+module.exports.durhamReport = durhamReport;

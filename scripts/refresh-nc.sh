@@ -11,11 +11,33 @@ case "${NC_BOARDS:-wake}" in
   *) echo "::error::Production NC_BOARDS must be wake or wake,durham."; exit 1 ;;
 esac
 
+# The workflow stages the last successful main pair. Preserve the exact VA
+# bytes, including the observation dates, while its inventory path is disallowed.
+dated_report() {
+  jq -e 'length > 0 and all(.[];
+    .["@timestamp"] | type == "string" and
+    (sub("\\.[0-9]{1,9}Z$"; "Z") | (try (fromdateiso8601 | todateiso8601) catch null) == .)
+  )' "$1" >/dev/null || { echo "::error::Missing or undated inventory in $1"; exit 1; }
+}
+dated_report deploy/inventory-va.json
+cp deploy/inventory-va.json .
+echo "::warning::Virginia collection paused. Keeping the last published observations with their original dates."
+
+if [[ ${CACHED_ONLY:-false} == true ]]; then
+  [[ ${DURHAM_ONLY:-false} != true ]] || { echo "::error::Choose only one refresh mode."; exit 1; }
+  cmp refresh-cache/inventory-nc.json inventory-nc.json
+  dated_report inventory-nc.json
+  jq -e 'all(.[]; .["bt.county"] == "Wake" and (.["bt.board"] // "Wake") == "Wake")' inventory-nc.json >/dev/null
+  if [[ ${NC_BOARDS:-wake} == wake,durham ]]; then
+    cp refresh-cache/{inventory-durham.json,durham-watch.json} .
+  fi
+  echo "Recovered completed NC stock. No providers queried."
+  exit 0
+fi
+
 if [[ ${DURHAM_ONLY:-false} == true ]]; then
-  # Require a verified pair before making a single new lookup.
-  bash "$root/scripts/stage-inventory.sh"
   jq -e 'length > 0 and all(.[]; .["bt.county"] == "Wake" and (.["bt.board"] // "Wake") == "Wake")' deploy/inventory-nc.json >/dev/null
-  cp deploy/inventory-{nc,va}.json .
+  cp deploy/inventory-nc.json .
 fi
 
 if [[ ${NC_BOARDS:-wake} == wake,durham ]]; then

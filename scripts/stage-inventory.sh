@@ -1,17 +1,25 @@
 #!/bin/bash
-# Stage only a complete pair from the latest successful main refresh.
+# Check the assembled reports before upload. Only stage a numbered main snapshot.
 set -eo pipefail
-shopt -s nullglob
-snapshots=(snapshots/inventory-*)
-if [[ ${#snapshots[@]} != 1 || ! ${snapshots[0]} =~ ^snapshots/inventory-[0-9]+$ ||
-      ${snapshots[0]##*-} -lt ${MIN_RUN:-0} ]]; then
-  echo "::error::Expected one inventory snapshot from refresh ${MIN_RUN:-0} or later."
-  exit 1
+if [[ $# == 1 && $1 == --check-refresh ]]; then
+  snapshot=.
+elif [[ $# == 0 ]]; then
+  shopt -s nullglob
+  snapshots=(snapshots/inventory-*)
+  if [[ ${#snapshots[@]} != 1 || ! ${snapshots[0]} =~ ^snapshots/inventory-[0-9]+$ ||
+        ${snapshots[0]##*-} -lt ${MIN_RUN:-0} ]]; then
+    echo "::error::Expected one inventory snapshot from refresh ${MIN_RUN:-0} or later."
+    exit 1
+  fi
+  snapshot=${snapshots[0]}
+  echo "Using inventory from $snapshot"
+else
+  echo 'Usage: stage-inventory.sh [--check-refresh]' >&2
+  exit 2
 fi
 
-echo "Using inventory from ${snapshots[0]}"
 for region in va nc; do
-  file="${snapshots[0]}/inventory-$region.json"
+  file="$snapshot/inventory-$region.json"
   # Match fetchRegion in index.html. An empty array reports no positive counts.
   if ! jq -se --arg region "$region" '
     def identifier: type == "string" and test("\\S");
@@ -35,7 +43,13 @@ for region in va nc; do
   fi
 done
 
+if [[ $snapshot == . ]]; then
+  root=$(cd "$(dirname "$0")/.." && pwd)
+  node -e 'require(process.argv[1]).durhamReport(".")' "$root/scripts/publish-stock.cjs"
+  exit 0
+fi
+
 mkdir deploy
 if [[ ${R2_WEB:-false} != true ]]; then
-  cp "${snapshots[0]}"/inventory-{va,nc}.json deploy/
+  cp "$snapshot"/inventory-{va,nc}.json deploy/
 fi

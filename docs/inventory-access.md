@@ -25,6 +25,8 @@ The [location directory](https://www.newhanovercountyabc.com/locations-hours/) d
 
 ### Virginia
 
+[Scheduled refresh 1324](https://github.com/jeffspahr/bourbontracker/actions/runs/52113718627) on December 27 stopped at the crawler rules check. Virginia ABC disallowed the store inventory path. The tracker made no inventory request. The hosted workflow now skips Virginia calls and carries the last successful Virginia report forward unchanged. A newer publication number does not establish newer Virginia stock. Resume only after verifying a permitted source and reviewing saved restrictions.
+
 The local `robots.txt` request received a Cloudflare challenge with HTTP 403. No stock request followed. [Refresh 1322](https://github.com/jeffspahr/bourbontracker/actions/runs/52008988284) used the earlier client and reported 1,068 positive rows for four products at 377 stores from a 380-store scan. Its four products were Booker’s, Elijah Craig Toasted Barrel, Buffalo Trace and Sazerac Rye 6 Year. That run did not use the new rules check. It cannot establish how the new client will fare.
 
 - [Store inventory guidance](https://www.abc.virginia.gov/products/products-faqs) describes how often the consumer display updates. It does not specify a polling allowance. The [web policy](https://www.abc.virginia.gov/web-policy) restricts advertising and implied endorsement. No public bulk store feed or numeric request allowance was verified.

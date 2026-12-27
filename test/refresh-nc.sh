@@ -21,7 +21,11 @@ case $3 in
     [[ $6 == -nc-watch && $7 == 00026,18366,20195 && $8 == -output-nc && $9 == inventory-durham.json && ${10} == -nc-history-dir && ${11} == refresh-cache ]]
     if [[ ${DENIED:-} == true ]]; then exit 1; fi
     if [[ -f inventory-durham.json ]]; then exit 0; fi
-    echo '[{"bt.state":"NC","bt.board":"Durham","bt.productId":"18366","bt.storeId":"7","bt.quantity":8,"@timestamp":"2026-12-26T00:00:03Z"}]' > inventory-durham.json
+    cat > inventory-durham.json <<'JSON'
+[{"bt.state":"NC","bt.board":"Durham","bt.county":"Durham","bt.productId":"18366","bt.productName":"B",
+ "bt.storeId":"durham-store-7","bt.storeAddress":"7 Main","bt.storeurl":"https://www.durhamabc.com/stores/7",
+ "geo.location":{"lat":36,"lon":-78.9},"bt.listingType":"Allocation","bt.quantity":8,"@timestamp":"2026-12-26T00:00:03Z"}]
+JSON
     cat > refresh-cache/durham-history.jsonl <<'JSON'
 {"productId":"18366","productName":"Previous","observedAt":"2026-12-25T23:00:00Z","status":"out_of_stock"}
 {"productId":"00026","productName":"A </script><script>$&","observedAt":"2026-12-26T00:00:01Z","status":"not_listed"}
@@ -35,9 +39,17 @@ esac
 SH
 chmod +x bin/tracker
 export NC_BOARDS=wake,durham NC_WATCH=00026,18366,20195 DURHAM_ONLY=true
-refresh() { bash "$root/scripts/refresh-nc.sh"; }
+refresh() {
+  bash "$root/scripts/refresh-nc.sh" && bash "$root/scripts/stage-inventory.sh" --check-refresh
+}
 
+bash "$root/scripts/stage-inventory.sh"
 if NC_BOARDS=durham refresh >log 2>&1 || [[ -e calls ]]; then echo 'Allowed removal of Wake'; exit 1; fi
+for bad in '[]' '.[0]["@timestamp"]=null' '.[0]["@timestamp"]="2026-02-31T00:00:00Z"'; do
+  jq "$bad" "$snapshot/inventory-va.json" > deploy/inventory-va.json
+  if refresh >log 2>&1 || [[ -e calls ]]; then echo 'Accepted invalid retained VA'; exit 1; fi
+done
+cp "$snapshot/inventory-va.json" deploy/
 refresh
 [[ $(wc -l < calls) -eq 1 ]]
 cmp inventory-va.json "$snapshot/inventory-va.json"
@@ -69,11 +81,41 @@ R2_WEB=true bash "$root/scripts/stage-inventory.sh"
 cp template.html deploy/index.html
 node "$root/scripts/embed-watch.cjs" deploy/index.html "$snapshot/durham-watch.json"
 cmp deploy/index.html index.html
+cp static/inventory-va.json deploy/
 cp durham-watch.json first-watch.json
 cp refresh-cache/durham-history.jsonl first-history.jsonl
 rm inventory-durham.json durham-watch.json
+if CACHED_ONLY=true refresh >log 2>&1; then echo 'Combined incompatible modes'; exit 1; fi
 export DURHAM_ONLY=false
+# Recovery must use the completed NC scan, preserve Virginia and make zero requests.
+jq '.[0]["bt.quantity"]=9' "$snapshot/inventory-nc.json" > refresh-cache/inventory-nc.json
+cp refresh-cache/inventory-nc.json .
+cp -R refresh-cache before
+CACHED_ONLY=true refresh
+cmp inventory-nc.json before/inventory-nc.json
+cmp inventory-va.json "$snapshot/inventory-va.json"
+cmp durham-watch.json first-watch.json
+cmp inventory-durham.json first-stock.json
+diff -r before refresh-cache
+rm inventory-durham.json durham-watch.json
+rm refresh-cache/durham-watch.json
+if CACHED_ONLY=true refresh >log 2>&1; then echo 'Recovered incomplete Durham'; exit 1; fi
+jq '.[1].status="out_of_stock"' first-watch.json > refresh-cache/durham-watch.json
+if CACHED_ONLY=true refresh >log 2>&1; then echo 'Recovered inconsistent Durham'; exit 1; fi
+cp first-watch.json refresh-cache/durham-watch.json
+jq '.[0]["bt.county"]="Durham"' before/inventory-nc.json > refresh-cache/inventory-nc.json
+cp refresh-cache/inventory-nc.json .
+if CACHED_ONLY=true refresh >log 2>&1; then echo 'Recovered wrong county'; exit 1; fi
+jq 'del(.[0]["bt.storeId"])' before/inventory-nc.json > refresh-cache/inventory-nc.json
+cp refresh-cache/inventory-nc.json .
+if CACHED_ONLY=true refresh >log 2>&1; then echo 'Recovered stock without a store'; exit 1; fi
+grep -Fq 'invalid ./inventory-nc.json' log
+cp before/inventory-nc.json refresh-cache/
+cp before/inventory-nc.json .
+[[ $(wc -l < calls) -eq 1 ]]
+rm inventory-durham.json durham-watch.json
 refresh
+cmp inventory-va.json "$snapshot/inventory-va.json"
 cmp durham-watch.json first-watch.json
 cmp refresh-cache/durham-history.jsonl first-history.jsonl
 jq -e 'length == 1 and .[0]["bt.quantity"] == 7' inventory-nc.json >/dev/null
@@ -87,4 +129,4 @@ rm inventory-durham.json durham-watch.json
 NC_BOARDS=wake NC_WATCH= refresh
 [[ ! -f durham-watch.json ]]
 jq -e 'length == 1 and .[0]["bt.county"] == "Wake"' inventory-nc.json >/dev/null
-echo 'Durham rollout, watchlist embedding, cache reuse, provider stop and rollback passed.'
+echo 'NC refresh, offline recovery, Virginia retention, provider stop and rollback passed.'

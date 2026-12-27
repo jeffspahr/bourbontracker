@@ -58,6 +58,16 @@ if [[ -n "$previous" && -f "$previous/nc-catalog.json" ]]; then
   layers+=("$previous/nc-catalog.json")
 fi
 
+# A recovery must use the completed scan and catalog, never a fallback or a new merge.
+if [[ ${CACHED_ONLY:-false} == true ]]; then
+  if [[ $previous != refresh-cache || ! -s refresh-cache/nc-catalog.json ]]; then
+    echo "::error::No complete NC scan in the refresh cache."
+    exit 1
+  fi
+  cp refresh-cache/nc-catalog.json .
+  exit 0
+fi
+
 # Compare report size to the fixed seed, never to the growing union.
 known=$(jq -s 'add | unique_by(.nc_code) | length' "${layers[@]}")
 if [[ -f nc-report.json ]] && valid_catalog nc-report.json &&
