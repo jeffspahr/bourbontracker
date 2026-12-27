@@ -15,6 +15,7 @@ on:
       - 'logo*.svg'
       - 'social-preview.svg'
       - 'scripts/stage-inventory.sh'
+      - 'scripts/embed-watch.cjs'
       - '.github/workflows/deploy-cloudflare.yml'
 
 permissions:
@@ -71,6 +72,10 @@ jobs:
           cp favicon.svg social-preview.svg logo*.svg deploy/
           # Inject API key directly into index.html (bypasses Cloudflare Access issue)
           sed 's|<script src="config.js".*</script>|<script>const GOOGLE_MAPS_API_KEY = "${{ secrets.GOOGLE_MAPS_API_KEY }}"; loadGoogleMaps();</script>|' index.html > deploy/index.html
+          # Bind the coverage panel to this pair. Legacy snapshots have no watchlist.
+          for watch in snapshots/inventory-*/durham-watch.json; do
+            if [[ -f "$watch" ]]; then node scripts/embed-watch.cjs deploy/index.html "$watch"; fi
+          done
           ls -lah deploy/
 
       - name: Publish to Cloudflare Pages

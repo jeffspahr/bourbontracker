@@ -10,13 +10,13 @@
 [![Go Version](https://img.shields.io/github/go-mod/go-version/jeffspahr/bourbontracker)](https://github.com/jeffspahr/bourbontracker/blob/main/go.mod)
 [![License](https://img.shields.io/github/license/jeffspahr/bourbontracker)](https://github.com/jeffspahr/bourbontracker/blob/main/LICENSE)
 
-Track rare bourbon and spirits across Virginia ABC and Wake County, North Carolina. [Cask Watch](https://caskwatch.com) uses Cloudflare Access for sign-in. The [hosted site](cloudflare/DEPLOYMENT.md) publishes both regions after successful inventory refreshes.
+Track rare bourbon and spirits across Virginia ABC and [selected North Carolina ABC boards](docs/nc-boards.md). [Cask Watch](https://caskwatch.com) uses Cloudflare Access for sign-in. The [hosted site](cloudflare/DEPLOYMENT.md) publishes both regions after successful inventory refreshes.
 
 ## Features
 
 - 🗺️ **Interactive Google Maps visualization** - See spirits inventory on a color-coded map with geocoded locations
-- 🌎 **Multi-state support** - Virginia ABC and North Carolina Wake County
-- 🧠 **Smart caching** - Reuses recent Wake County inventory between scans
+- 🌎 **Multi-state support** - Virginia ABC and North Carolina, with local ABC board filters
+- 🧠 **Smart caching** - Reuses recent NC stock and confirmed empty results by board and product
 - 🏷️ **Listing type filters** - Filter NC products by Limited, Allocation, Listed, Barrel, Christmas
 - 📊 **Product coverage** - A curated Virginia list and an automatically updated NC catalog
 - ⚡ **Rate limiting** - Spaced requests reduce throttling during inventory scans
@@ -33,17 +33,21 @@ The product picker shows a price when all matching stores report the same amount
 
 Inventory JSON uses optional integer `bt.priceCents` and, for dated list prices, `bt.priceMonth` in `YYYY-MM` format. Older snapshots remain usable.
 
-### Rare bottles in Wake
+### Rare bottles in North Carolina
 
-Choose **North Carolina (Wake) → Wake filter → Rare bottles** to combine Allocation and Limited with curated specialty whiskeys sold under other classifications. The picker and store details show the original listing type. The regular Listed filter still includes these products.
+Choose **North Carolina → NC filter → Rare bottles** to combine Allocation and Limited with curated specialty whiskeys sold under other classifications. The picker and store details show the original listing type. The regular Listed filter still includes these products.
 
-The curated list uses exact NC product codes in `rareWakeCodes` in `index.html`. Add new vintages and sizes explicitly after checking the Wake product name. The list includes regional editions, unusual finishes and select age statements. It does not measure scarcity or confirm shelf availability.
+The curated list uses exact NC product codes in `rareNCCodes` in `index.html`. Add new vintages and sizes explicitly after checking the NC catalog name. The list includes regional editions, unusual finishes and select age statements. It does not measure scarcity or confirm shelf availability.
 
-### More Wake filters
+### More NC filters
 
 - **Barrel Picks** uses the NC Barrel category, including private selections outside whiskey.
 - **Hidden Gems** shows curated Listed bottles such as Heaven Hill Double Mash. It includes the Listed picks from Rare bottles.
 - **Best Value** compares each store’s reported price with an editorial ceiling for that exact product code. Store details explain the pick. These limits reflect our assessment of age, proof, style and reviews. They are not live review scores. Unpriced bottles remain available through other filters.
+
+### North Carolina boards
+
+Choose **North Carolina** to see the **ABC board** filter when multiple boards are covered. The same NC product code spans boards. The map and store list keep each location separate. Mixed beverage pickup stores also serve bars and restaurants, so some bottles may be reserved for those orders. These counts and older imported records appear under **To verify**. See [coverage, sources and rollout](docs/nc-boards.md).
 
 ### Shelf checks
 
@@ -142,6 +146,9 @@ python3 -B dict2json.py > products.json.tmp && mv products.json.tmp products.jso
 # Wake County NC only
 ./tracker -va=false -wake
 
+# Wake plus a small Durham watchlist
+./tracker -va=false -nc-boards wake,durham -nc-watch 18366,27127
+
 # Custom output files
 ./tracker -va -wake -output-va my-va.json -output-nc my-nc.json
 
@@ -158,23 +165,29 @@ python3 -B dict2json.py > products.json.tmp && mv products.json.tmp products.jso
 - **Stores**: 380 in the bundled Virginia store list
 - **Method**: REST API at `abc.virginia.gov`
 - **Product IDs**: Numeric codes (e.g., `018006` for Buffalo Trace)
-- **Products Tracked**: ~48 curated rare/allocated spirits
+- The bundled watchlist contains 48 codes. [Virginia ABC hides limited-release inventory](https://www.abc.virginia.gov/products/limited-availability/limited-availability-faqs). A missing report cannot establish a sellout.
 - **Coordinates**: Yes (latitude/longitude for each store)
 
 ### Wake County NC (`-wake`)
-- **Stores**: 27 known Wake County locations
+- **Stores**: 28 known address keys, including historical locations
 - **Method**: HTML parsing via web scraping at `wakeabc.com`
 - **Product Search**: NC Codes from state warehouse (e.g., `18366` for Buffalo Trace)
 - **Products tracked** — Local runs start with 3,167 bundled codes. The scheduled workflow adds NC warehouse codes and retains known products still on store shelves. To use the expanded catalog locally, download `nc-catalog.json` from the latest successful refresh artifact and run `./tracker -va=false -wake -nc-products nc-catalog.json`.
 - **Listing Types**: Limited, Allocation, Listed, Barrel, Christmas
 - **Coordinates**: Yes (geocoded latitude/longitude for known addresses)
 - **Smart Caching**:
-  - Positive stock is reusable for 24 hours for Listed products and one hour for other categories. New codes and listing changes trigger a lookup at the next scan.
+  - Stock and confirmed empty responses are reusable for 24 hours for Listed products and one hour for other categories. New codes and listing changes trigger a lookup at the next scan.
   - A failed warehouse report leaves known products eligible for scanning. Failed store checks stop the refresh before publication.
+
+### Additional NC boards
+
+- **Durham** supports an opt-in watchlist of up to 24 five-digit NC product codes and ten store locations. The default list covers 15 products.
+- **New Hanover** accepts authorized local exports through `-newhanover-dir`. Automated requests stopped after HTTP 403.
+- [Other board searches and shipment references](docs/nc-boards.md) stay separate from reported retail inventory.
 
 ### Scheduled coverage
 
-[Refresh Inventory](.github/workflows/inventory-refresh.yml) runs every six hours and supports manual runs. Each successful run saves both regional snapshots and the merged NC catalog. The tracker limits Wake requests to three concurrent lookups with a one-second delay per lookup.
+[Refresh Inventory](.github/workflows/inventory-refresh.yml) runs every six hours and supports manual runs on `main`. Each successful run saves both regional snapshots and the merged NC catalog. With `NC_BOARDS=wake,durham`, the [15-code Durham watchlist](cmd/tracker/durham-watch.txt) runs alongside Wake. The coverage panel shows each product’s last check. The [history file](docs/nc-boards.md#durham-history) retains each new observation across runs. Live inventory requests run one at a time per host and honor crawler rules, denials and server retry delays. Keep `inventory-checks.state` beside the inventory files between runs. [Access notes](docs/inventory-access.md) explain what a refusal means, how to interpret release listings and which existing public records could help.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for details on adding new states/counties.
 
@@ -197,6 +210,8 @@ python3 test/geocoding_test.py
 python3 -B dict2json.py | diff -u products.json -
 bash test/prepare-inventory.sh
 bash test/stage-inventory.sh
+bash test/refresh-nc.sh
+node --test test/publish-stock.test.cjs
 ```
 
 # Architecture in Kubernetes

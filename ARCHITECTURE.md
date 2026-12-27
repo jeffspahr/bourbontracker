@@ -2,7 +2,7 @@
 
 ## Overview
 
-The bourbon tracker has been refactored into a modular, extensible architecture that supports multiple states and counties, each with their own inventory APIs.
+Cask Watch publishes one inventory snapshot per state. Multiple independent ABC boards can contribute to the North Carolina snapshot.
 
 ## Project Structure
 
@@ -14,14 +14,17 @@ bourbontracker/
 │   └── nc-scraper/
 │       └── main.go          # NC warehouse catalog scraper
 ├── pkg/
-│   ├── tracker/
-│   │   └── tracker.go       # Common tracker interface and types
+│   ├── boardhttp/           # Host limits and access policy
+│   ├── tracker/             # Inventory schema, check state and atomic file writes
 │   ├── va/
 │   │   └── abc/
 │   │       └── tracker.go   # Virginia ABC implementation
 │   └── nc/
-│       └── wake/
-│           └── tracker.go   # Wake County, NC implementation
+│       ├── catalog.go       # Shared statewide product codes
+│       ├── watch.go         # Validation and sequential selection
+│       ├── wake/            # Full catalog
+│       ├── durham/          # Opt-in watchlist
+│       └── newhanover/      # Local records only
 ├── stores                   # VA ABC store list
 ├── products.json            # Product codes to track
 ├── inventory-va.json        # VA output from tracker
@@ -44,7 +47,7 @@ type Tracker interface {
 
 ## Inventory Item Format
 
-All trackers output to a common format:
+All trackers use [InventoryItem](pkg/tracker/tracker.go). The fields below illustrate location identity and stock.
 
 ```go
 type InventoryItem struct {
@@ -56,11 +59,17 @@ type InventoryItem struct {
     StoreID     string     `json:"bt.storeId"`
     StoreURL    string     `json:"bt.storeurl"`
     State       string     `json:"bt.state"`    // VA, NC, etc.
-    County      string     `json:"bt.county"`   // For NC counties
+    County       string    `json:"bt.county"`
+    Board        string    `json:"bt.board,omitempty"`
+    StoreAddress string    `json:"bt.storeAddress,omitempty"`
+    MixedUse     bool      `json:"bt.mixedUse,omitempty"`
+    SourceDate   string    `json:"bt.sourceDate,omitempty"`
 }
 ```
 
-## State/County Implementations
+A store key combines state, board and store ID. Older Wake rows use the county as the board name. Products share a state and product code across boards. Board labels are excluded from directions. Only Wake rows contribute to Wake shelf history and confidence. See [NC coverage and data sources](docs/nc-boards.md).
+
+## State and board implementations
 
 ### Virginia ABC (`pkg/va/abc`)
 
@@ -70,13 +79,12 @@ type InventoryItem struct {
 - Centralized statewide inventory system
 - 380 stores in the bundled Virginia list
 - Product code-based search
-- Per-store inventory quantities
+- Reported store quantities. [Limited releases may be hidden](docs/inventory-access.md#virginia).
 - Geographic coordinates for each store
 
 **Implementation:**
-- HTTP requests with User-Agent headers
-- 250ms rate limiting between requests
-- Exponential backoff for failed requests
+- Sequential per-store requests through the shared host limiter.
+- Exponential backoff for transient failures without a server restriction.
 - Reject an incomplete refresh after five failed attempts. Skip a retired store only when the API explicitly confirms its ID.
 
 ### Wake County, NC (`pkg/nc/wake`)
@@ -88,20 +96,14 @@ type InventoryItem struct {
 **Implementation:**
 - HTML parsing using goquery library
 - Searches by NC product code and validates the matching PLU in the returned HTML.
-- Resolves addresses using the checked-in coordinates for 27 known Wake County stores. The UI lists stores with missing coordinates without placing a marker at zero latitude and longitude.
-- Reuses positive stock for up to 24 hours for Listed products and one hour for other listings. A new code or changed listing type forces a lookup at the next refresh.
-- Runs up to three lookups concurrently. Each worker waits one second before a new code. Temporary network errors and HTTP 408, 429, 500, 502, 503 and 504 get up to two retries after two and four seconds. A 429 or a longer `Retry-After` pauses all workers. If the requested delay exceeds a lookup's two-minute budget, the refresh stops and preserves the previous snapshot.
+- Resolves addresses using the checked-in coordinates for known Wake County addresses. The UI lists stores with missing coordinates without placing a marker at zero latitude and longitude.
+- Reuses positive stock and confirmed empty checks for up to 24 hours for Listed products and one hour for other listings. A new code or changed listing type forces a lookup at the next refresh.
+- Uses a single lookup at a time. Temporary network errors and HTTP 408, 500, 502, 503 and 504 can get two retries after two and four seconds when the host has issued no restriction.
 - Replaces old stock on a confirmed sellout or explicit no-match response. Unrecognized responses fail the refresh.
 
-### Future Counties
+### Other NC boards
 
-Additional NC counties can be added under `pkg/nc/<county>/`:
-- Durham County
-- Orange County
-- Chatham County
-- etc.
-
-Each county may have completely different inventory systems.
+[Durham](pkg/nc/durham) validates a five-digit PLU against a store table and board totals. [New Hanover](pkg/nc/newhanover) validates authorized local search and detail records. Within one CLI call, live boards share a catalog and run in parallel. Cancellation stops further work if any board fails. Each board owns its own stock and empty checks. The final NC file contains only the selected boards and products.
 
 ## Running Trackers
 
@@ -110,7 +112,11 @@ Each county may have completely different inventory systems.
 ```bash
 ./tracker \
   -va              # Enable VA ABC (default: true)
-  -wake            # Enable Wake County NC (default: false)
+  -wake            # Include Wake County (default false)
+  -nc-boards LIST  # Comma-separated live boards, e.g. wake,durham
+  -nc-watch CODES  # Durham watchlist, up to 24 catalog codes
+  -nc-history-dir DIR # Rolling Durham observations in an existing directory
+  -newhanover-dir DIR # Authorized local files, no New Hanover polling
   -stores FILE     # VA ABC stores file (default: "stores")
   -products FILE   # VA products file (default: "products.json")
   -nc-products FILE # NC products file (default: "nc-products.json")
@@ -135,86 +141,34 @@ Each county may have completely different inventory systems.
 ./tracker -va=false -wake
 ```
 
-## Adding a New Tracker
+## Adding a new NC board
 
-1. **Create package directory:**
-   ```bash
-   mkdir -p pkg/<state>/<county or region>
-   ```
-
-2. **Implement the interface:**
-   ```go
-   package yourtracker
-
-   import "github.com/jeffspahr/bourbontracker/pkg/tracker"
-
-   type Tracker struct {
-       config tracker.Config
-       // Add fields for your specific implementation
-   }
-
-   func New(...) (*Tracker, error) { ... }
-   func (t *Tracker) Name() string { ... }
-   func (t *Tracker) Track() ([]tracker.InventoryItem, error) { ... }
-   func (t *Tracker) ProductCodes() []string { ... }
-   func (t *Tracker) StoreCount() int { ... }
-   ```
-
-3. **Register in main.go:**
-   ```go
-   // Add flag
-   enableYourTracker = flag.Bool("yourtracker", false, "Enable your tracker")
-
-   // Add initialization
-   if *enableYourTracker {
-       t, err := yourtracker.New(...)
-       trackers = append(trackers, t)
-   }
-   ```
-
-4. **Test:**
-   ```bash
-   go build -o tracker ./cmd/tracker
-   ./tracker -yourtracker
-   ```
-
-## Design Principles
-
-1. **Modularity:** Each state/county is independent
-2. **Common Interface:** All trackers produce the same output format
-3. **Extensibility:** Easy to add new regions
-4. **Flexibility:** Each tracker can use different APIs/methods
-5. **Snapshot integrity:** An incomplete tracker run stops publication of the new regional snapshots
-6. **Backward Compatibility:** Maintains the current inventory JSON schema
+1. Confirm automated access, reuse terms, cadence and what the reported quantities measure. Prefer a supported export.
+2. Implement a source in `pkg/nc/<board>`. Use `nc.ReadCatalog`, `nc.Watch` and the shared HTTP client for per-code lookups. Validate product identity, positive rows, totals and an explicit empty result. Keep unrecognized responses out of the cache.
+3. Register a verified live board in [boards.go](cmd/tracker/boards.go). Keep the default bounded watchlist unless the provider supports a different policy. Add only approved outbound store links to the UI.
+4. Test valid and partial responses, two boards sharing a PLU and store ID, empty results and cancellation. Run `go test -race ./...` and `node --test test/ui-regression.test.cjs` without contacting providers.
 
 ## Rate Limiting & Best Practices
 
-### Common Configuration
+[boardhttp](pkg/boardhttp/client.go) identifies Cask Watch and shares pacing across clients for each hostname. Inventory requests wait for the prior response to close. Request starts are separated by the longer of the configured interval and a published crawl delay. The request budget includes retries and excludes the single robots.txt check.
 
-```go
-type Config struct {
-    BaseDelay  time.Duration  // Delay between requests (250ms)
-    MaxRetries int            // Max retries per store (5)
-    Timeout    time.Duration  // HTTP timeout (30s)
-}
-```
+| Source | Minimum interval | Per-process maximum |
+| --- | --- | --- |
+| Wake | 1 second | 5,000 requests |
+| Virginia | 1 second | 1,000 requests |
+| Durham, NC warehouse and new hosts | 2 seconds | 64 requests |
 
-### Guidelines
-
-- **Respect APIs:** Always add delays between requests
-- **User-Agent:** Use browser-like headers to avoid blocking
-- **Retry Logic:** Implement exponential backoff
-- **Error Handling:** Reject incomplete snapshots and keep the previous inventory files
-- **Logging:** Output progress to stderr, results to stdout
+The client checks crawler rules before fetching inventory. Missing rules (HTTP 404 or 410) use local limits. Denied paths, unreadable rules and redirects stop lookups. HTTP 401 and 403 require access review. HTTP 429 or a Retry-After header stops requests for the run and records the later of six hours or the server's deadline. A fresh run checks the saved restrictions before scanning. The [rollout guide](docs/nc-boards.md#rollout-and-access-restrictions) covers recovery.
 
 ## Deployment Pipeline
 
 ### Inventory refresh
 
-1. Scheduled runs start every six hours. Manual runs share a queue with scheduled runs on the same branch. The workflow restores one successful `main` artifact for the Wake inventory cache and NC catalog.
-2. The NC scraper reads the detailed [warehouse table](https://abc2.nc.gov/StoresBoards/Stocks). The preparation script combines previously stocked codes, the bundled `nc-products.json`, the last successful `nc-catalog.json` and the new report, in that order. Later sources override metadata by five-digit NC code. An absent listing or zero warehouse cases cannot establish that Wake stores sold out.
-3. A failed, malformed or unusually short report (under 80% of the bundled code count) produces a warning. The tracker continues with known products. A damaged saved catalog stops the run to avoid silently losing coverage. The tracker uses the merged `nc-catalog.json` to check Wake stores. Failed store lookups still prevent publication.
-4. Each successful run archives `inventory-va.json`, `inventory-nc.json` and `nc-catalog.json` together for the next refresh.
+1. Scheduled runs start every six hours. Manual and scheduled runs share one queue on `main`. The workflow restores the latest `inventory-checks` artifact from this workflow on the same repository’s main branch, including prior failed attempts. If access state exists without NC stock, the workflow bootstraps stock from the last successful numbered snapshot. Empty access state is initialized only on the first run or a verified migration from the legacy combined tracker. Invalid or unexpectedly missing state stops collection.
+2. The NC scraper reads the detailed [warehouse table](https://abc2.nc.gov/StoresBoards/Stocks). The preparation script combines previously stocked codes, the bundled `nc-products.json`, the last successful `nc-catalog.json` and the new report, in that order. Later sources override metadata by five-digit NC code. An absent listing or zero warehouse cases cannot establish that a store sold out.
+3. A failed, malformed or unusually short report (under 80% of the bundled code count) produces a warning. The tracker continues with known products. A damaged saved catalog stops the run to avoid silently losing coverage. [The NC workflow](scripts/refresh-nc.sh) uses the merged catalog. Durham runs separately so a denial there can preserve its original dated counts while Wake continues. A failed Wake scan prevents publication. A manual Durham-only run uses the validated published Wake and Virginia files, skips the warehouse call and requires a successful Durham scan.
+4. In a normal refresh a separate Virginia step runs after NC succeeds. [Cache handling](scripts/inventory-cache.sh) preserves the last successful NC file and catalog alongside access restrictions even if Virginia fails. The CLI commands share a directory for access state. Each completed Durham scan also preserves its own snapshot and [rolling observations](docs/nc-boards.md#durham-history), even if a subsequent step fails.
+5. Only a successful refresh publishes the numbered artifact with `inventory-va.json`, `inventory-nc.json` and `nc-catalog.json`, plus the latest `durham-watch.json` when enabled. The deployment cannot use the cache artifact.
 
 ### Frontend deployment
 
@@ -225,7 +179,7 @@ R2 stores a version of each report under its refresh number. The publisher verif
 1. Publishes after a successful inventory refresh on `main`, a frontend change on `main`, or a manual run on `main`.
 2. Serializes deployments and reads the current frontend and latest successful `main` inventory after entering the queue. Both regions must come from one snapshot at least as recent as the triggering refresh. Missing or invalid files stop publication.
 3. Injects the Google Maps API key into `index.html`
-4. Publishes only the staged static assets and both regional snapshots to [Cloudflare Pages](cloudflare/DEPLOYMENT.md). The catalog stays in the refresh artifact.
+4. Publishes only the staged static assets and both regional snapshots to [Cloudflare Pages](cloudflare/DEPLOYMENT.md). The Pages workflow embeds the current Durham watchlist in the page when the pair is present. The full catalog and history stay in Actions. Frontend-only R2 mode retains the board filter but omits the per-code coverage panel until the stock service supplies that metadata.
 
 **Key Files**:
 - `.github/workflows/inventory-refresh.yml`: Inventory refresh workflow

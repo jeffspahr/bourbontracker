@@ -2,6 +2,11 @@ name: Refresh Inventory
 
 on:
   workflow_dispatch:
+    inputs:
+      durham_only:
+        description: Refresh Durham and preserve published Wake and Virginia observations
+        type: boolean
+        default: false
   schedule:
     - cron: '0 */6 * * *' # Every 6 hours
 
@@ -16,6 +21,8 @@ permissions:
 
 jobs:
   refresh-inventory:
+    # All live refreshes must consume and update the same access restrictions.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -29,18 +36,27 @@ jobs:
       - name: Build tracker and NC scraper
         run: go build -o bin/ ./cmd/tracker ./cmd/nc-scraper
 
-      - name: Download previous inventory for caching
+      - name: Restore checks and the last completed NC scan
+        id: restore
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/inventory-cache.sh restore
+
+      - name: Bootstrap NC from the last successful regional pair
+        if: inputs.durham_only || hashFiles('refresh-cache/inventory-nc.json') == ''
         uses: dawidd6/action-download-artifact@v28
         with:
           workflow: inventory-refresh.yml
           branch: main
+          allow_forks: false
           workflow_conclusion: success
           name_is_regexp: true
           name: '^inventory-[0-9]+$'
           path: snapshots
-          if_no_artifact_found: warn
+          if_no_artifact_found: fail
 
       - name: Fetch NC warehouse report
+        if: ${{ !inputs.durham_only }}
         # A network or format change must not prevent checking known products.
         run: ./bin/nc-scraper -output nc-report.json
         continue-on-error: true
@@ -48,11 +64,44 @@ jobs:
       - name: Restore inventory and merge NC catalogs
         run: bash scripts/prepare-inventory.sh
 
-      - name: Run tracker (VA + Wake County)
-        run: ./bin/tracker -va -wake -nc-products nc-catalog.json
+      - name: Refresh selected NC boards
+        id: nc
+        env:
+          NC_BOARDS: ${{ vars.NC_BOARDS || 'wake' }}
+          NC_WATCH: ${{ vars.NC_WATCH }}
+          DURHAM_ONLY: ${{ inputs.durham_only || false }}
+        run: bash scripts/refresh-nc.sh
+        # A cold Wake scan is serialized at one request per second.
+        timeout-minutes: 165
+
+      - name: Refresh Virginia
+        if: ${{ !inputs.durham_only }}
+        run: ./bin/tracker -va
         timeout-minutes: 60
 
-      - name: Upload inventory artifacts
+      - name: Preserve restrictions and completed NC work even if Virginia failed
+        id: cache
+        if: ${{ always() && steps.restore.outcome == 'success' }}
+        run: bash scripts/inventory-cache.sh save "${{ steps.nc.outcome }}"
+
+      - name: Save refresh cache
+        if: ${{ always() && steps.cache.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: inventory-checks
+          path: |
+            refresh-cache/inventory-checks.state
+            refresh-cache/inventory-nc.json
+            refresh-cache/nc-catalog.json
+            refresh-cache/inventory-durham.json
+            refresh-cache/durham-watch.json
+            refresh-cache/durham-history.jsonl
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 90
+
+      - name: Upload complete regional pair
+        if: success()
         uses: actions/upload-artifact@v7
         with:
           name: inventory-${{ github.run_number }}
@@ -60,4 +109,6 @@ jobs:
             inventory-va.json
             inventory-nc.json
             nc-catalog.json
+            durham-watch.json
+          if-no-files-found: error
           retention-days: 90

@@ -12,14 +12,20 @@ fi
 echo "Using inventory from ${snapshots[0]}"
 for region in va nc; do
   file="${snapshots[0]}/inventory-$region.json"
-  # Match fetchRegion in index.html. An empty array is a valid sold-out region.
+  # Match fetchRegion in index.html. An empty array reports no positive counts.
   if ! jq -se --arg region "$region" '
     def identifier: type == "string" and test("\\S");
+    def optionalText: . == null or type == "string";
+    def sourceDate: . == null or (type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$") and
+      (try (strptime("%Y-%m-%d") | mktime | strftime("%Y-%m-%d")) catch null) == .);
     def quantity: type == "number" and . > 0 and . <= 9007199254740991 and . == floor;
     ($region | ascii_upcase) as $state |
     length == 1 and (.[0] | type == "array" and all(.[];
       .["bt.state"] == $state and
-      (.["bt.productName"] | . == null or type == "string") and
+      (.["bt.productName"] | optionalText) and
+      (.["bt.storeAddress"] | optionalText) and (.["bt.county"] | optionalText) and
+      (.["bt.board"] | optionalText) and (.["bt.sourceDate"] | sourceDate) and
+      (.["bt.mixedUse"] | . == null or type == "boolean") and
       (.["bt.productId"] | identifier) and (.["bt.storeId"] | identifier) and
       (.["bt.quantity"] | quantity)
     ))

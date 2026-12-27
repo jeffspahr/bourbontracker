@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run in a fresh checkout after downloading the last successful main artifact.
+# Prefer completed NC work, even if a later Virginia step failed.
 set -euo pipefail
 shopt -s nullglob
 
@@ -12,12 +12,26 @@ fi
 # Later catalog sources override older metadata for the same product code.
 layers=(nc-products.json)
 previous=${snapshots[0]:-}
-if [[ -n "$previous" && -f "$previous/inventory-nc.json" ]]; then
+if [[ -e refresh-cache/inventory-nc.json || -e refresh-cache/nc-catalog.json ]]; then
+  previous=refresh-cache
+  if [[ ! -s refresh-cache/nc-catalog.json ]]; then
+    echo "::error::Missing catalog for the NC refresh cache."
+    exit 1
+  fi
+fi
+if [[ -n "$previous" ]]; then
+  if ! jq -se 'length == 1 and (.[0] | type == "array" and all(.[];
+    .["bt.state"] == "NC" and (.["bt.productId"] | test("^[0-9]{5}$")) and
+    (.["bt.quantity"] | type == "number" and . > 0 and . == floor)
+  ))' "$previous/inventory-nc.json" >/dev/null; then
+    echo "::error::Missing or invalid NC stock in $previous."
+    exit 1
+  fi
   echo "Using cache from $previous"
   cp "$previous/inventory-nc.json" inventory-nc.json
   # Carry forward any stocked codes outside the catalogs. Older snapshots
   # include only inventory, so always give catalog metadata precedence.
-  jq '[.[] | select(.["bt.state"] == "NC" and .["bt.county"] == "Wake") |
+  jq '[.[] | select(.["bt.state"] == "NC") |
     {nc_code: .["bt.productId"], brand_name: .["bt.productName"], listing_type: .["bt.listingType"]}]
     | unique_by(.nc_code)' inventory-nc.json > nc-stocked.json
   layers=(nc-stocked.json nc-products.json)
