@@ -18,6 +18,25 @@ function fixture(t) {
     return { origin, directory, run: '42' };
 }
 
+const observedAt = '2026-12-26T00:00:03.987654321Z';
+const watch = [
+    { productId: '18366', productName: 'B 750 ml', observedAt, status: 'stocked' },
+    { productId: '00026', productName: 'A 750 ml', observedAt, status: 'not_listed' },
+    { productId: '20195', productName: 'C 750 ml', observedAt: '2026-12-26T00:00:05Z', status: 'out_of_stock' }
+];
+const stock = {
+    '@timestamp': observedAt, 'bt.productId': '18366', 'bt.productName': 'B 750 ml', 'bt.quantity': 7,
+    'bt.priceCents': 4000, 'bt.listingType': 'Limited', 'bt.state': 'NC', 'bt.board': 'Durham', 'bt.county': 'Durham',
+    'bt.storeId': 'durham-store-10', 'bt.storeAddress': '5608 Hwy 55, Durham, NC', 'bt.mixedUse': true,
+    'bt.sourceDate': '2026-12-09',
+    'bt.storeurl': 'https://www.durhamabc.com/stores/10', 'geo.location': { lat: 35.8865, lon: -78.8955 }
+};
+
+function writeDurham(directory, rows, checks) {
+    fs.writeFileSync(path.join(directory, 'inventory-durham.json'), JSON.stringify(rows));
+    fs.writeFileSync(path.join(directory, 'durham-watch.json'), JSON.stringify(checks));
+}
+
 test('a single identity publishes lossless gzip or smaller plain bytes and commits the original hashes', async t => {
     const input = fixture(t);
     const audiences = [];
@@ -63,6 +82,99 @@ test('a single identity publishes lossless gzip or smaller plain bytes and commi
     assert.equal(calls[2].headers['Content-Type'], 'application/json');
     assert.equal(calls[2].url, `${origin}/publish/42/commit`);
     assert.deepEqual(JSON.parse(calls[2].body), hashes);
+});
+
+test('a replay adds only current Durham stock and coverage, with identical original reports and commit', async t => {
+    const input = fixture(t);
+    const snapshot = path.join(input.directory, 'snapshot');
+    fs.mkdirSync(snapshot);
+    const calls = [];
+    const replay = () => publishStock({
+        ...input, snapshot, getIDToken: async () => 'test',
+        request: async (url, { method, headers, body }) => {
+            calls.push({ url, method, headers, body });
+            return new Response(null);
+        }
+    });
+    await replay();
+    const pair = calls.splice(0);
+    fs.writeFileSync(path.join(snapshot, 'durham-history.jsonl'), 'private history');
+    fs.writeFileSync(path.join(snapshot, 'nc-catalog.json'), 'unused catalog');
+    writeDurham(snapshot, [{ ...stock, history: [1], 'geo.location': { ...stock['geo.location'], extra: 1 } }],
+        watch.map(item => ({ ...item, stores: [1] })));
+    await replay();
+    assert.equal(calls.length, 4);
+    assert.deepEqual([calls[0], calls[1], calls[3]], pair);
+    const { method, url, headers, body } = calls[2];
+    assert.equal(method, 'PUT');
+    assert.equal(url, `${origin}/publish/42/inventory-durham.json`);
+    assert.equal(headers['Content-Type'], 'application/gzip');
+    assert.equal(headers['X-Content-SHA256'], createHash('sha256').update(body).digest('hex'));
+    const bytes = gunzipSync(body);
+    assert.equal(headers['X-Inventory-SHA256'], createHash('sha256').update(bytes).digest('hex'));
+    assert.equal(headers['X-Inventory-Length'], String(bytes.length));
+    assert.deepEqual(JSON.parse(bytes), { stock: [stock], watch });
+    assert.ok(!fs.existsSync(path.join(input.directory, 'inventory-durham.json')));
+});
+
+test('Durham coverage with no positive counts is still uploaded and any upload failure stops the commit', async t => {
+    const input = fixture(t);
+    writeDurham(input.directory, [], watch.slice(1));
+    const calls = [];
+    await assert.rejects(publishStock({
+        ...input, getIDToken: async () => 'test',
+        request: async (url, { body }) => {
+            const name = new URL(url).pathname.split('/').pop();
+            calls.push(name);
+            if (name !== 'inventory-durham.json') return new Response(null);
+            assert.deepEqual(JSON.parse(gunzipSync(body)), { stock: [], watch: watch.slice(1) });
+            return new Response(null, { status: 409 });
+        }
+    }), /inventory-durham.json .*409/);
+    assert.deepEqual(calls, ['inventory-nc.json', 'inventory-va.json', 'inventory-durham.json']);
+});
+
+test('incomplete or inconsistent Durham snapshots stop before identity or upload', async t => {
+    const input = fixture(t);
+    input.getIDToken = () => assert.fail('unexpected identity request');
+    input.request = () => assert.fail('unexpected upload');
+    const reject = () => assert.rejects(publishStock(input), /Durham/);
+    const other = { ...stock, 'bt.productId': '00026', 'bt.productName': 'A 750 ml', 'bt.storeAddress': 'Moved' };
+    const tooManyStores = Array.from({ length: 11 }, (_, i) => ({
+        ...stock, 'bt.storeId': `durham-store-${i + 1}`, 'bt.mixedUse': i >= 9,
+        'bt.storeurl': `https://www.durhamabc.com/stores/${i + 1}`
+    }));
+    for (const [rows, checks] of [
+        [[], watch], [[stock, stock], watch], [[stock], []], [[stock], watch.slice(1)],
+        [tooManyStores, watch], [[stock, other], [watch[0], { ...watch[1], status: 'stocked' }]],
+        [[stock], [{ ...watch[0], status: 'pending' }]], [[stock], [{ ...watch[0], status: 'out_of_stock' }]],
+        [[stock], [watch[0], watch[0]]], [[], [{ ...watch[1], observedAt: '2026-02-30T10:00:00Z' }]],
+        [[], Array.from({ length: 25 }, (_, i) => ({ ...watch[1], productId: String(10000 + i) }))]
+    ]) {
+        writeDurham(input.directory, rows, checks);
+        await reject();
+    }
+    for (const change of [
+        { 'bt.board': 'Wake' }, { 'bt.county': 'Wake' }, { 'bt.quantity': 0 }, { 'bt.mixedUse': false },
+        { 'bt.storeId': '10' }, { 'bt.productName': 'Different' }, { '@timestamp': '2026-12-26T00:00:00Z' },
+        { 'bt.quantity': 1_000_000_001 }, { 'bt.sourceDate': '2026-02-29' }, { 'bt.storeAddress': 'ABC\nNC' },
+        { 'geo.location': { lat: 0, lon: 0 } },
+        { 'geo.location': { lat: 91, lon: -78 } }, { 'bt.storeAddress': '' }
+    ]) {
+        writeDurham(input.directory, [{ ...stock, ...change }], watch);
+        await reject();
+    }
+    for (const name of ['inventory-durham.json', 'durham-watch.json']) {
+        const file = path.join(input.directory, name);
+        writeDurham(input.directory, [stock], watch);
+        fs.truncateSync(file, 1024 * 1024 + 1);
+        await reject();
+        fs.unlinkSync(file);
+        await reject();
+        fs.symlinkSync(path.join(input.directory, 'inventory-va.json'), file);
+        await reject();
+        fs.unlinkSync(file);
+    }
 });
 
 test('invalid destinations, run numbers and incomplete pairs fail before requesting an identity', async t => {
