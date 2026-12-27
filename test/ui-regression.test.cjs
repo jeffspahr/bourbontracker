@@ -80,7 +80,7 @@ function inventoryItem(state, productId, storeId = '100') {
         'bt.quantity': 3,
         'bt.listingType': 'Allocation',
         'geo.location': { lat: state === 'VA' ? 37.5 : 35.8, lon: -78.6 },
-        '@timestamp': '2026-09-17T12:00:00Z'
+        '@timestamp': new Date().toISOString()
     };
 }
 
@@ -247,10 +247,18 @@ test('the latest NC check cannot hide an older Virginia report, including after 
     const lastVA = app.getElement('last-updated').textContent;
     assert.equal(note.hidden, false);
     assert.ok(note.textContent.includes(lastVA));
+    assert.equal(app.getElement('bottle-label').textContent, 'To verify:');
+    assert.equal(app.getElement('total-items').textContent, '3');
+    assert.equal(app.getElement('verify-stat').hidden, true);
+    assert.match(app.getElement('coverage-counts').textContent, /Virginia/);
     app.getElement('region-select').value = 'all';
     await app.run('filterByRegion()');
     assert.equal(app.getElement('freshness-label').textContent, 'Latest check:');
     assert.notEqual(app.getElement('last-updated').textContent, lastVA);
+    assert.equal(app.getElement('total-items').textContent, '3');
+    assert.equal(app.getElement('other-counts').textContent, '3');
+    assert.equal(app.run("allProducts['VA:va-only'].other"), 3);
+    assert.equal(app.getElement('verify-stat').hidden, false);
     app.run("toggleProduct('VA:va-only')");
     assert.equal(note.hidden, false);
     assert.ok(note.textContent.includes(lastVA));
@@ -264,9 +272,25 @@ test('the latest NC check cannot hide an older Virginia report, including after 
     va['@timestamp'] = '2026-12-27T03:00:00Z';
     await app.run('filterByRegion()');
     assert.equal(note.hidden, false);
+    assert.equal(app.getElement('bottle-label').textContent, 'To verify:');
     va['@timestamp'] = '2026-12-27T03:00:01Z';
     await app.run('loadInventory()');
     assert.equal(note.hidden, true);
+    assert.equal(app.getElement('bottle-label').textContent, 'Bottles:');
+});
+
+test('saved Virginia counts remain visible in descending order behind fresher results', async () => {
+    const rows = [3, 7].map(quantity => ({
+        ...inventoryItem('VA', String(quantity)), 'bt.quantity': quantity, '@timestamp': '2026-12-26T21:00:00Z'
+    }));
+    const current = { ...inventoryItem('NC', '00026'), '@timestamp': '2026-12-27T14:00:00Z' };
+    const app = application(async url => response(url.includes('-va.') ? rows : [current]));
+    await app.run("Date.now = () => Date.parse('2026-12-27T15:00:00Z'); selectedRegion = 'all'; loadInventory()");
+    app.run('handleProductSearch()');
+    assert.deepEqual(Array.from(app.run('pickerMatches'), ([key]) => key), ['NC:00026', 'VA:7', 'VA:3']);
+    assert.equal(app.getElement('other-counts').textContent, '10');
+    assert.equal(app.getElement('total-items').textContent, '3');
+    assert.equal(app.run('storeDetails(stores.find(s => s.other)).querySelector(".stock-note").textContent'), 'Call ahead');
 });
 
 test('Virginia warnings handle missing, invalid and future times and clear on empty loads', () => {

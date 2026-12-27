@@ -926,6 +926,7 @@
 
     <details id="inventory-coverage">
         <summary><span id="verify-hint" hidden>Why verify? · </span><span id="coverage-title">Inventory coverage</span></summary>
+        <p id="coverage-counts" hidden></p>
         <div id="va-coverage" hidden>
             <p>Automatic Virginia updates are paused. Check the last report date and call the store before traveling.</p>
             <p>Virginia ABC hides counts for limited releases. A bottle missing here may still be on a store shelf.</p>
@@ -942,7 +943,6 @@
                 <ul id="durham-products" aria-label="Durham product checks" tabindex="0"></ul>
             </section>
             <p id="coverage-boards"></p>
-            <p id="coverage-counts" hidden></p>
             <p>Some stores also fill orders for bars and restaurants. New Hanover says weekly deliveries can affect counts. Check with the store before traveling.</p>
             <nav aria-label="Other inventory and shipment lookups">
                 <a href="https://www.durhamabc.com/drops" target="_blank" rel="noopener noreferrer">Durham releases ↗</a>
@@ -1176,10 +1176,15 @@
             timeZone: 'America/New_York', year: 'numeric', month: 'numeric', day: 'numeric'
         });
 
-        // Treat older board records and mixed-use counts as separate evidence.
-        // Keep each row visible and count it only once if both caveats apply.
+        // Use the same threshold for the dated-report notice and individual counts.
+        function virginiaNeedsCheck(timestamp, now = Date.now()) {
+            return !Number.isFinite(timestamp) || timestamp > now || now - timestamp >= 12 * 60 * 60 * 1000;
+        }
+
+        // A count can have several caveats. Count it only once.
         function needsConfirmation(item) {
             if (item['bt.mixedUse'] === true) return true;
+            if (item['bt.state'] === 'VA' && virginiaNeedsCheck(Date.parse(item['@timestamp']))) return true;
             const source = item['bt.sourceDate'];
             if (!source) return false;
             // Compare calendar dates so the viewer's time zone and DST cannot shift the boundary.
@@ -1769,7 +1774,8 @@
                 fitProductDropdown();
                 return;
             }
-            pickerMatches = matchingProducts().sort((a, b) => b[1].quantity - a[1].quantity);
+            pickerMatches = matchingProducts().sort((a, b) =>
+                b[1].quantity - a[1].quantity || b[1].other - a[1].other);
             updateSelectButton(pickerMatches.length);
 
             // Keep the panel open for empty searches so there is useful feedback.
@@ -2488,20 +2494,29 @@
         function updateStats(inventory) {
             let totalItems = 0;
             let other = 0;
+            let datedVirginia = 0;
             for (const item of inventory) {
-                if (needsConfirmation(item)) other += item['bt.quantity'];
-                else totalItems += item['bt.quantity'];
+                if (needsConfirmation(item)) {
+                    other += item['bt.quantity'];
+                    if (item['bt.state'] === 'VA') datedVirginia += item['bt.quantity'];
+                } else totalItems += item['bt.quantity'];
             }
-            document.getElementById('bottle-label').textContent = other ? 'Retail:' : 'Bottles:';
-            document.getElementById('verify-stat').hidden = !other;
+            const savedVAOnly = datedVirginia > 0 && !totalItems && other === datedVirginia;
+            document.getElementById('bottle-label').textContent = savedVAOnly ? 'To verify:' : other ? 'Retail:' : 'Bottles:';
+            document.getElementById('verify-stat').hidden = !other || savedVAOnly;
             document.getElementById('verify-hint').hidden = !other;
             document.getElementById('other-counts').textContent = other.toLocaleString();
             const note = document.getElementById('coverage-counts');
             note.hidden = !other;
-            note.textContent = 'The retail count excludes bottles at mixed-use stores and records dated more than a week ago. These bottles appear under “To verify” and remain visible in store and product results.';
+            const reasons = [];
+            if (datedVirginia) reasons.push('Virginia counts that are at least 12 hours old or lack a valid check time need confirmation.');
+            if (other > datedVirginia) {
+                reasons.push('The retail count excludes bottles at mixed-use stores and records dated more than a week ago.');
+            }
+            note.textContent = reasons.join(' ');
             const uniqueProducts = new Set(inventory.map(productKey)).size;
             const uniqueStores = new Set(inventory.map(storeKey)).size;
-            document.getElementById('total-items').textContent = totalItems.toLocaleString();
+            document.getElementById('total-items').textContent = (savedVAOnly ? other : totalItems).toLocaleString();
             document.getElementById('unique-products').textContent = uniqueProducts.toLocaleString();
             document.getElementById('stores-count').textContent = uniqueStores.toLocaleString();
         }
@@ -2540,7 +2555,7 @@
 
             // A newer NC scan must never make the retained Virginia report look current.
             const note = document.getElementById('va-stock-notice');
-            note.hidden = !hasVirginia || now - latestVirginia < 12 * 60 * 60 * 1000;
+            note.hidden = !hasVirginia || !virginiaNeedsCheck(latestVirginia, now);
             note.textContent = note.hidden ? '' : Number.isFinite(latestVirginia)
                 ? `Virginia stock was last checked ${local.format(latestVirginia)}. Call before visiting.`
                 : 'Virginia check time unavailable. Call before visiting.';

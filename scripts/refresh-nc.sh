@@ -7,7 +7,7 @@ case "${NC_BOARDS:-wake}" in
     echo "::error::Enable wake,durham for a Durham watchlist."
     exit 1
   } ;;
-  wake,durham) ;;
+  wake,durham) watch=${NC_WATCH:-$(cat "$root/cmd/tracker/durham-watch.txt")} ;;
   *) echo "::error::Production NC_BOARDS must be wake or wake,durham."; exit 1 ;;
 esac
 
@@ -23,13 +23,40 @@ dated_report deploy/inventory-va.json
 cp deploy/inventory-va.json .
 echo "::warning::Virginia collection paused. Keeping the last published observations with their original dates."
 
+# Publish only the latest evidence for each active code. Earlier observations,
+# including products removed from the watch, stay in the history file.
+watch_from_history() {
+  jq -enc --arg codes "$1" --slurpfile stock inventory-durham.json '
+    (reduce inputs as $item ({}; .[$item.productId] = $item)) as $history |
+    ($codes | split(",") | map(gsub("^\\s+|\\s+$"; "")) | unique | map($history[.])) |
+    if any(.[]; . == null) then error("missing Durham observation") else . end |
+    # Zero counts belong in history only. Compare every positive store, even
+    # when a partially missing product would still appear to be in stock.
+    ([.[] | .productId as $code | .stores[]? | select(.quantity > 0) |
+      [$code, .id, .quantity, (.mixedUse // false)]] | sort) as $expected |
+    ($stock[0] | map([.["bt.productId"], .["bt.storeId"], .["bt.quantity"], (.["bt.mixedUse"] // false)]) | sort) as $actual |
+    if $expected != $actual then error("Durham history and store counts disagree")
+    else map({productId, productName, observedAt, status}) end
+  ' refresh-cache/durham-history.jsonl
+}
+
+restore_durham() {
+  cp refresh-cache/inventory-durham.json .
+  watch_from_history "$1" > durham-watch.json
+  cmp refresh-cache/durham-watch.json durham-watch.json
+}
+
 if [[ ${CACHED_ONLY:-false} == true ]]; then
   [[ ${DURHAM_ONLY:-false} != true ]] || { echo "::error::Choose only one refresh mode."; exit 1; }
   cmp refresh-cache/inventory-nc.json inventory-nc.json
   dated_report inventory-nc.json
-  jq -e 'all(.[]; .["bt.county"] == "Wake" and (.["bt.board"] // "Wake") == "Wake")' inventory-nc.json >/dev/null
+  jq -e --slurpfile catalog nc-catalog.json '
+    ($catalog[0] | INDEX(.nc_code)) as $products |
+    all(.[]; .["bt.county"] == "Wake" and (.["bt.board"] // "Wake") == "Wake"
+      and $products[.["bt.productId"]] != null)
+  ' inventory-nc.json >/dev/null
   if [[ ${NC_BOARDS:-wake} == wake,durham ]]; then
-    cp refresh-cache/{inventory-durham.json,durham-watch.json} .
+    restore_durham "$watch"
   fi
   echo "Recovered completed NC stock. No providers queried."
   exit 0
@@ -41,7 +68,6 @@ if [[ ${DURHAM_ONLY:-false} == true ]]; then
 fi
 
 if [[ ${NC_BOARDS:-wake} == wake,durham ]]; then
-  watch=${NC_WATCH:-$(cat "$root/cmd/tracker/durham-watch.txt")}
   # This copy may be newer than the published pair after a Wake or VA failure.
   if [[ -f refresh-cache/inventory-durham.json ]]; then
     cp refresh-cache/inventory-durham.json inventory-durham.json
@@ -49,21 +75,17 @@ if [[ ${NC_BOARDS:-wake} == wake,durham ]]; then
   fi
   if ./bin/tracker -va=false -nc-boards durham -nc-products nc-catalog.json \
       -nc-watch "$watch" -output-nc inventory-durham.json -nc-history-dir refresh-cache; then
-    cp inventory-durham.json refresh-cache/
-    # Publish only the latest evidence for the active codes. Carry the complete
-    # history forward separately, including products removed from the watch.
-    jq -enc --arg codes "$watch" '
-      (reduce inputs as $item ({}; .[$item.productId] =
-        ($item | {productId, productName, observedAt, status}))) as $history |
-      ($codes | split(",") | map(gsub("^\\s+|\\s+$"; "")) | unique | map($history[.])) |
-      if any(.[]; . == null) then error("missing Durham observation") else . end
-    ' refresh-cache/durham-history.jsonl > durham-watch.json
-    cp durham-watch.json refresh-cache/
+    watch_from_history "$watch" > durham-watch.json
+    cp inventory-durham.json durham-watch.json refresh-cache/
     jq -r 'group_by(.status)[] | "Durham \(.[0].status): \(length)"' durham-watch.json
   else
     if [[ ${DURHAM_ONLY:-false} == true ]]; then exit 1; fi
     echo "::warning::Durham unavailable. Preserving prior observations with original timestamps."
-    if [[ -s refresh-cache/durham-watch.json ]]; then cp refresh-cache/durham-watch.json .; fi
+    if [[ -e refresh-cache/durham-watch.json || -e refresh-cache/inventory-durham.json ]]; then
+      # The unsuccessful request may have used a different set of codes.
+      saved_codes=$(jq -er 'map(.productId) | join(",")' refresh-cache/durham-watch.json)
+      restore_durham "$saved_codes"
+    fi
   fi
 fi
 
