@@ -72,6 +72,11 @@
             flex-shrink: 0;
         }
 
+        #stats:has(#verify-stat:not([hidden])) {
+            grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(220px, 1.5fr);
+        }
+        #verify-stat .stat-value { color: #ffdb9b; }
+
         .stat {
             display: flex;
             flex-wrap: wrap;
@@ -283,7 +288,7 @@
             background: #c9deeb;
         }
 
-        #region-select, #listing-select {
+        #region-select, #board-select, #listing-select {
             width: 100%;
             min-width: 0;
             min-height: 46px;
@@ -304,11 +309,11 @@
             background-size: 10px 6px;
         }
 
-        #region-select:hover, #listing-select:hover {
+        #region-select:hover, #board-select:hover, #listing-select:hover {
             border-color: #3498db;
         }
 
-        #region-select:focus, #listing-select:focus {
+        #region-select:focus, #board-select:focus, #listing-select:focus {
             outline: none;
             border-color: #3498db;
         }
@@ -472,7 +477,38 @@
         .map-message button { margin-top: 12px; }
         #error { border-color: #b53b32; }
         [hidden] { display: none !important; }
-        #listing-filter { flex-basis: 170px; }
+        #filters:has(#board-filter:not([hidden])) .filter-group:first-child { flex-basis: 182px; }
+        #board-filter, #listing-filter { flex-basis: 160px; }
+        #inventory-coverage {
+            background: #fff;
+            border-bottom: 1px solid #c7d0d6;
+            padding: 0 var(--page-padding);
+            font-size: 13px;
+            line-height: 1.5;
+            flex-shrink: 0;
+            max-height: 32dvh;
+            overflow: auto;
+        }
+        #inventory-coverage summary { cursor: pointer; padding-block: 8px; color: #19557d; font-weight: 600; }
+        #inventory-coverage summary:focus-visible { outline-offset: 0; }
+        #inventory-coverage p { margin: 0 0 8px; max-width: 85ch; }
+        #inventory-coverage nav { display: flex; gap: 8px 18px; flex-wrap: wrap; padding-bottom: 10px; }
+        #inventory-coverage a { color: #19557d; }
+        #durham-products {
+            list-style: none;
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+            column-gap: 20px;
+            margin-bottom: 12px;
+            overflow-wrap: anywhere;
+        }
+        #durham-products li { padding-block: 6px; border-top: 1px solid #dae1e5; }
+        #durham-products strong { display: block; }
+        #durham-products time { color: #465b69; }
+        #durham-products .older-check { color: #88400b; }
+        .stock-note, .info-value.quantity-check, #store-list .stock-note { color: #88400b; }
+        #verify-hint { color: #88400b; }
+        .stock-note { display: block; font-size: 13px; margin-block: 5px; line-height: 1.4; }
         #product-filter { flex: 1 1 300px; }
         .product-chip > span { overflow-wrap: anywhere; min-width: 0; }
         #product-search::placeholder { color: #5d6e79; opacity: 1; }
@@ -619,7 +655,9 @@
                 font-size: 12px;
             }
             #filters { padding: 8px 12px; gap: 8px; }
-            .filter-group, #listing-filter { flex: 1 1 0; }
+            .filter-group, #board-filter, #listing-filter { flex: 1 1 0; }
+            #filters:has(#board-filter:not([hidden])) .filter-group:first-child { flex: 0 0 62px; }
+            #inventory-coverage summary { min-height: 40px; padding-block: 10px; }
             .filter-group > label {
                 position: absolute;
                 clip-path: inset(50%);
@@ -627,10 +665,19 @@
                 height: 1px;
                 overflow: hidden;
             }
-            #region-select, #listing-select {
+            #region-select, #board-select, #listing-select {
                 padding: 8px 26px 8px 9px;
                 background-position: right 9px center;
                 min-height: 44px;
+            }
+            @media (max-width: 370px) {
+                #filters:has(#board-filter:not([hidden])) { gap: 6px; }
+                #filters:has(#board-filter:not([hidden])) .filter-group:first-child { flex-basis: 54px; }
+                #filters:has(#board-filter:not([hidden])) select {
+                    padding-inline: 5px 18px;
+                    font-size: 14px;
+                    background-position: right 6px center;
+                }
             }
             #product-filter { flex: 1 1 100%; }
             #open-products {
@@ -653,9 +700,19 @@
                 gap: 6px;
                 font-size: 12px;
             }
+            #stats:has(#verify-stat:not([hidden])) { grid-template-columns: 1.4fr 1fr 1fr .85fr auto; }
             #stats .stat { flex-direction: column-reverse; gap: 1px; }
             #stats .stat-value { font-size: 15px; }
             #view-toggle { padding: 8px 10px; min-height: 44px; }
+            @media (max-width: 400px) {
+                #stats:has(#verify-stat:not([hidden])):has(#view-toggle:not([hidden])) {
+                    grid-template-columns: 1fr 1fr auto;
+                }
+                #stats:has(#verify-stat:not([hidden])) #view-toggle {
+                    grid-column: 3;
+                    grid-row: 1 / 3;
+                }
+            }
             @media (orientation: landscape) and (min-width: 560px) {
                 #product-filter { flex: 1.5 1 0; }
             }
@@ -786,14 +843,18 @@
         <img src="logo-icon.svg" alt="" width="50" height="50" id="header-logo">
         <div id="header-text">
             <h1>Cask Watch</h1>
-            <p>Find rare spirits in Virginia &amp; Wake County, NC</p>
+            <p>Find rare spirits in Virginia and North Carolina</p>
         </div>
     </header>
 
     <div id="stats" role="status" aria-label="Current inventory results">
         <div class="stat">
-            <span class="stat-label">Bottles:</span>
+            <span class="stat-label" id="bottle-label">Bottles:</span>
             <span class="stat-value" id="total-items">-</span>
+        </div>
+        <div class="stat" id="verify-stat" hidden>
+            <span class="stat-label">To verify:</span>
+            <span class="stat-value" id="other-counts">-</span>
         </div>
         <div class="stat">
             <span class="stat-label">Products:</span>
@@ -804,7 +865,7 @@
             <span class="stat-value" id="stores-count">-</span>
         </div>
         <div class="stat" id="freshness">
-            <span class="stat-label">Latest update:</span>
+            <span class="stat-label" id="freshness-label">Last checked:</span>
             <span class="stat-value" id="last-updated">-</span>
         </div>
     </div>
@@ -815,12 +876,18 @@
             <select name="region" id="region-select" onchange="filterByRegion()">
                 <option value="all">All Regions</option>
                 <option value="VA">Virginia (VA ABC)</option>
-                <option value="NC">North Carolina (Wake)</option>
+                <option value="NC">North Carolina</option>
             </select>
         </div>
 
+        <div id="board-filter" class="filter-group" hidden>
+            <label for="board-select">ABC board</label>
+            <select name="board" id="board-select" onchange="filterByBoard()">
+                <option value="all">All boards</option>
+            </select>
+        </div>
         <div id="listing-filter" class="filter-group" hidden>
-            <label for="listing-select">Wake filter:</label>
+            <label for="listing-select">NC filter:</label>
             <select name="listing" id="listing-select" onchange="filterByListing()">
                 <option value="all">All Types</option>
                 <option value="rare">Rare bottles</option>
@@ -856,6 +923,38 @@
             <button id="view-toggle" class="filter-btn filter-btn-clear" onclick="toggleView()" hidden>Store list</button>
         </div>
     </section>
+
+    <details id="inventory-coverage">
+        <summary><span id="verify-hint" hidden>Why verify? · </span><span id="coverage-title">Inventory coverage</span></summary>
+        <div id="va-coverage" hidden>
+            <p>Virginia ABC hides counts for limited releases. A bottle missing here may still be on a store shelf.</p>
+            <nav aria-label="Virginia ABC releases">
+                <a href="https://www.abc.virginia.gov/products/limited-availability" target="_blank" rel="noopener noreferrer">Virginia release list ↗</a>
+                <a href="https://www.abc.virginia.gov/products/limited-availability/limited-availability-faqs" target="_blank" rel="noopener noreferrer">How releases work ↗</a>
+                <a href="https://www.abc.virginia.gov/products/limited-availability/lottery" target="_blank" rel="noopener noreferrer">Virginia lotteries ↗</a>
+            </nav>
+        </div>
+        <div id="nc-coverage" hidden>
+            <section id="durham-coverage" hidden>
+                <p><strong>Durham watchlist only.</strong> No listing means stock is unknown.
+                    Mixed-use counts can include bar orders. Times are local to you.</p>
+                <ul id="durham-products" aria-label="Durham product checks" tabindex="0"></ul>
+            </section>
+            <p id="coverage-boards"></p>
+            <p id="coverage-counts" hidden></p>
+            <p>Some stores also fill orders for bars and restaurants. New Hanover says weekly deliveries can affect counts. Check with the store before traveling.</p>
+            <nav aria-label="Other inventory and shipment lookups">
+                <a href="https://www.durhamabc.com/drops" target="_blank" rel="noopener noreferrer">Durham releases ↗</a>
+                <a href="https://nh.abcgo.app/" target="_blank" rel="noopener noreferrer">New Hanover search ↗</a>
+                <a href="https://www.newhanovercountyabc.com/barrels/" target="_blank" rel="noopener noreferrer">New Hanover barrel picks ↗</a>
+                <a href="https://www.newhanovercountyabc.com/bourbon-blast/" target="_blank" rel="noopener noreferrer">New Hanover release notices ↗</a>
+                <a href="https://www.meckabc.com/" target="_blank" rel="noopener noreferrer">Mecklenburg product search ↗</a>
+                <a href="https://www.greensboroabc.com/" target="_blank" rel="noopener noreferrer">Greensboro ABC ↗</a>
+                <a href="https://ncabc.ullberg.us/shipments/boards" target="_blank" rel="noopener noreferrer">Board shipments (third party) ↗</a>
+            </nav>
+            <p>A shipment, barrel pick or release notice doesn’t confirm what’s on a store shelf.</p>
+        </div>
+    </details>
 
     <dialog id="shelf-dialog" aria-labelledby="shelf-title">
         <h2 id="shelf-title"></h2>
@@ -919,6 +1018,8 @@
         </div>
     </main>
 
+    <script type="application/json" id="durham-watch">[]</script>
+    <script type="application/json" id="nc-board-stock">[]</script>
     <script>
         let map;
         let markers = [];
@@ -926,10 +1027,12 @@
         let locationErrorTimer;
         let infoWindow;
         let allInventory = [];
+        let durhamWatch = [];
         let allProducts = Object.create(null);
         let pickerMatches = [];
         let selectedProducts = new Set();
         let selectedRegion = 'all';
+        let selectedBoard = 'all';
         let selectedListing = 'all';
         let regionInitialized = false;
         let inventoryRequest;
@@ -939,11 +1042,148 @@
         let listView = false;
         const REGION_STORAGE_KEY = 'bt-region';
 
-        // Region centers for distance calculation
-        const REGION_CENTERS = {
-            'VA': { lat: 37.5407, lng: -78.4364 },
-            'NC': { lat: 35.7796, lng: -78.6382 }
+        // Regional files group inventory by state. Local board names come
+        // from their rows, with county as the fallback for older NC files.
+        const REGIONS = {
+            VA: { name: 'Virginia', centers: [[37.5407, -78.4364]] },
+            NC: { name: 'North Carolina', centers: [[35.7796, -78.6382], [35.9940, -78.8986], [34.2257, -77.9447]] }
         };
+
+        function boardName(item) {
+            return item['bt.board'] || item['bt.county'] || '';
+        }
+
+        function storeKey(item) {
+            return JSON.stringify([item['bt.state'], boardName(item), item['bt.storeId']]);
+        }
+
+        const durhamStatuses = {
+            stocked: 'Stock reported',
+            not_listed: 'No listing found',
+            out_of_stock: 'Zero stock reported'
+        };
+
+        function readDurhamWatch(durhamRows) {
+            let watch;
+            try {
+                watch = JSON.parse(document.getElementById('durham-watch')?.textContent || '[]');
+            } catch {
+                return [];
+            }
+            if (!Array.isArray(watch) || !watch.length || watch.length > 24) return [];
+            const seen = new Set();
+            // Pages and stock may update separately. Never show a stale list that contradicts the report.
+            const stocked = new Set(durhamRows.map(row => row['bt.productId']));
+            for (const row of watch) {
+                if (typeof row?.productId !== 'string' || !/^\d{5}$/.test(row.productId) || seen.has(row.productId) ||
+                    typeof row.productName !== 'string' || !row.productName.trim() ||
+                    typeof row.observedAt !== 'string' || !Number.isFinite(Date.parse(row.observedAt)) ||
+                    typeof row.status !== 'string' || !Object.hasOwn(durhamStatuses, row.status) ||
+                    stocked.has(row.productId) !== (row.status === 'stocked')) {
+                    return [];
+                }
+                seen.add(row.productId);
+                stocked.delete(row.productId);
+            }
+            if (stocked.size) return [];
+            return watch.sort((a, b) => Number(b.status === 'stocked') - Number(a.status === 'stocked'));
+        }
+
+        function loadDurhamBoard(ncRows) {
+            // A regional report containing Durham takes precedence over the entire embedded board.
+            const fetched = ncRows.filter(row => boardName(row) === 'Durham');
+            if (fetched.length) {
+                durhamWatch = readDurhamWatch(fetched);
+                return;
+            }
+
+            let extra;
+            try {
+                const data = document.getElementById('nc-board-stock')?.textContent || '[]';
+                extra = validateInventory('NC', JSON.parse(data));
+            } catch {
+                return; // Invalid optional board data must leave the regional report usable.
+            }
+            const seen = new Set();
+            for (const row of extra) {
+                if (boardName(row) !== 'Durham' || (row['bt.county'] && row['bt.county'] !== 'Durham')) return;
+                const key = JSON.stringify([row['bt.productId'], row['bt.storeId']]);
+                if (seen.has(key)) return;
+                seen.add(key);
+            }
+            durhamWatch = readDurhamWatch(extra);
+            if (durhamWatch.length && extra.length) allInventory = allInventory.concat(extra);
+        }
+
+        function renderDurhamWatch() {
+            const list = document.getElementById('durham-products');
+            list.replaceChildren();
+            document.getElementById('durham-coverage').hidden = !durhamWatch.length;
+            if (!durhamWatch.length) return;
+            const local = new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short' });
+            for (const product of durhamWatch) {
+                const item = document.createElement('li');
+                const name = document.createElement('strong');
+                name.textContent = `${product.productName} · ${product.productId}`;
+                const status = document.createElement('span');
+                status.textContent = durhamStatuses[product.status];
+                const time = document.createElement('time');
+                time.dateTime = product.observedAt;
+                const checked = Date.parse(product.observedAt);
+                time.textContent = ` · Checked ${local.format(checked)}`;
+                if (Date.now() - checked > 48 * 60 * 60 * 1000) {
+                    time.className = 'older-check';
+                    time.textContent += ' (over 2 days ago)';
+                }
+                item.append(name, status, time);
+                list.appendChild(item);
+            }
+        }
+
+        function configureBoards(ncLoaded) {
+            const ncRows = allInventory.filter(item => item['bt.state'] === 'NC');
+            const names = new Set(ncRows.map(boardName).filter(Boolean));
+            if (durhamWatch.length) names.add('Durham');
+            renderDurhamWatch();
+            const boards = [...names].sort();
+            const select = document.getElementById('board-select');
+            select.replaceChildren();
+            const options = new Set(['all', ...boards]);
+            if (selectedRegion === 'NC') options.add(selectedBoard);
+            for (const board of options) {
+                const option = document.createElement('option');
+                option.value = board;
+                option.textContent = board === 'all' ? 'All boards' : board;
+                select.appendChild(option);
+            }
+            if (selectedRegion !== 'NC') selectedBoard = 'all';
+            select.value = selectedBoard;
+            document.getElementById('board-filter').hidden = selectedRegion !== 'NC' ||
+                (boards.length < 2 && selectedBoard === 'all' && !durhamWatch.length);
+            updateRegionLabels();
+            updateListingVisibility(selectedRegion);
+            if (!ncLoaded) return;
+            const coverage = boards.length ? [`Reporting boards · ${boards.join(', ')}.`] : ['No NC stores currently reported.'];
+            if (boards.includes('Wake')) coverage.push('Wake checks the state catalog.');
+            if (boards.includes('Durham') && !durhamWatch.length) coverage.push('Durham covers a watchlist of selected bottles.');
+            if (boards.includes('New Hanover')) coverage.push('New Hanover uses imported records.');
+            document.getElementById('coverage-boards').textContent = coverage.join(' ');
+        }
+
+        const ncCalendar = new Intl.DateTimeFormat('en-US', {
+            timeZone: 'America/New_York', year: 'numeric', month: 'numeric', day: 'numeric'
+        });
+
+        // Treat older board records and mixed-use counts as separate evidence.
+        // Keep each row visible and count it only once if both caveats apply.
+        function needsConfirmation(item) {
+            if (item['bt.mixedUse'] === true) return true;
+            const source = item['bt.sourceDate'];
+            if (!source) return false;
+            // Compare calendar dates so the viewer's time zone and DST cannot shift the boundary.
+            const { year, month, day } = Object.fromEntries(ncCalendar.formatToParts(Date.now()).map(p => [p.type, p.value]));
+            return Date.parse(source) < Date.UTC(year, month - 1, day - 7);
+        }
 
         // Calculate distance between two points using Haversine formula
         function calculateDistance(lat1, lon1, lat2, lon2) {
@@ -971,7 +1211,7 @@
                     console.log('Could not read saved region:', storageError.message);
                 }
 
-                if (storedRegion === 'VA' || storedRegion === 'NC' || storedRegion === 'all') {
+                if (Object.hasOwn(REGIONS, storedRegion) || storedRegion === 'all') {
                     selectedRegion = storedRegion;
                     const regionSelect = document.getElementById('region-select');
                     if (regionSelect) {
@@ -994,8 +1234,8 @@
                 let closestRegion = 'all';
                 let minDistance = Infinity;
 
-                for (const [region, center] of Object.entries(REGION_CENTERS)) {
-                    const distance = calculateDistance(userLat, userLon, center.lat, center.lng);
+                for (const [region, { centers }] of Object.entries(REGIONS)) {
+                    const distance = Math.min(...centers.map(([lat, lng]) => calculateDistance(userLat, userLon, lat, lng)));
                     if (distance < minDistance) {
                         minDistance = distance;
                         closestRegion = region;
@@ -1077,10 +1317,18 @@
         async function fetchRegion(region, signal) {
             const response = await fetch(`inventory-${region.toLowerCase()}.json`, { signal });
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
-            const items = await response.json();
+            return validateInventory(region, await response.json());
+        }
+
+        function validateInventory(region, items) {
             if (!Array.isArray(items) || items.some(item =>
                 item?.['bt.state'] !== region ||
-                (item['bt.productName'] != null && typeof item['bt.productName'] !== 'string') ||
+                ['bt.productName', 'bt.storeAddress', 'bt.county', 'bt.board'].some(field =>
+                    item[field] != null && typeof item[field] !== 'string') ||
+                (item['bt.mixedUse'] != null && typeof item['bt.mixedUse'] !== 'boolean') ||
+                (item['bt.sourceDate'] != null && (typeof item['bt.sourceDate'] !== 'string' ||
+                    !/^\d{4}-\d{2}-\d{2}$/.test(item['bt.sourceDate']) || !Number.isFinite(Date.parse(item['bt.sourceDate'])) ||
+                    new Date(item['bt.sourceDate']).toISOString().slice(0, 10) !== item['bt.sourceDate'])) ||
                 !['bt.productId', 'bt.storeId'].every(field =>
                     typeof item[field] === 'string' && item[field].trim()) ||
                 !Number.isSafeInteger(item['bt.quantity']) || item['bt.quantity'] <= 0
@@ -1102,10 +1350,16 @@
             else closeDropdown();
             document.getElementById(mobile ? 'header' : 'stats').appendChild(document.getElementById('freshness'));
             document.getElementById(mobile ? 'stats' : 'filter-actions').appendChild(document.getElementById('view-toggle'));
-            document.getElementById('region-select').querySelector('option[value="NC"]').textContent =
-                mobile ? 'Wake, NC' : 'North Carolina (Wake)';
-            document.getElementById('region-select').querySelector('option[value="VA"]').textContent =
-                mobile ? 'Virginia' : 'Virginia (VA ABC)';
+            updateRegionLabels();
+        }
+
+        function updateRegionLabels() {
+            const compact = mobileLayout.matches && !document.getElementById('board-filter').hidden;
+            const labels = compact ? { all: 'All', NC: 'NC', VA: 'VA' }
+                : { all: 'All Regions', NC: 'North Carolina', VA: mobileLayout.matches ? 'Virginia' : 'Virginia (VA ABC)' };
+            for (const option of document.getElementById('region-select').options || []) {
+                option.textContent = labels[option.value];
+            }
         }
 
         function openProducts() {
@@ -1141,6 +1395,7 @@
             document.getElementById('view-toggle').disabled = !enabled;
             document.getElementById('product-search').disabled = !enabled;
             document.getElementById('listing-select').disabled = !enabled;
+            document.getElementById('board-select').disabled = !enabled;
             document.getElementById('selected-products').hidden = !enabled;
             document.querySelectorAll('.filter-buttons button').forEach(button => button.disabled = !enabled);
         }
@@ -1157,6 +1412,11 @@
             document.getElementById('error').hidden = true;
             document.getElementById('empty-results').hidden = true;
             document.getElementById('partial-results').hidden = true;
+            document.getElementById('board-filter').hidden = true;
+            document.getElementById('coverage-boards').textContent = '';
+            durhamWatch = [];
+            renderDurhamWatch();
+            updateListingVisibility(selectedRegion);
             document.getElementById('product-summary').textContent = 'Loading products…';
             document.getElementById('product-search').placeholder = 'Loading products…';
             closeDropdown();
@@ -1170,21 +1430,25 @@
             try {
                 await setDefaultRegionByLocation();
                 if (request !== inventoryRequest) return;
-                const regions = selectedRegion === 'all' ? ['VA', 'NC'] : [selectedRegion];
+                updateListingVisibility(selectedRegion);
+                const regions = selectedRegion === 'all' ? Object.keys(REGIONS) : [selectedRegion];
                 const results = await Promise.allSettled(regions.map(region => fetchRegion(region, request.signal)));
                 if (request !== inventoryRequest) return;
 
                 const available = results.filter(result => result.status === 'fulfilled');
                 if (!available.length) throw results[0].reason;
-                const missing = results.findIndex(result => result.status === 'rejected');
-                if (missing !== -1) {
-                    const region = regions[missing] === 'VA' ? 'Virginia' : 'Wake County';
+                const missing = regions.filter((_, index) => results[index].status === 'rejected');
+                if (missing.length) {
+                    const names = missing.map(region => REGIONS[region].name);
                     document.getElementById('partial-message').textContent =
-                        `${region} inventory is unavailable. Totals exclude this region.`;
+                        `Inventory unavailable for ${names.join(', ')}. Totals cover the remaining regions.`;
                     document.getElementById('partial-results').hidden = false;
                 }
 
                 allInventory = available.flatMap(result => result.value);
+                const nc = results[regions.indexOf('NC')];
+                if (nc?.status === 'fulfilled') loadDurhamBoard(nc.value);
+                configureBoards(nc?.status === 'fulfilled');
                 populateProductSelector();
                 updateFreshness();
                 applyFilters();
@@ -1205,6 +1469,8 @@
         }
 
         function resetFilters() {
+            document.getElementById('board-select').value = 'all';
+            selectedBoard = 'all';
             document.getElementById('listing-select').value = 'all';
             selectedProducts.clear();
             filterByListing();
@@ -1307,8 +1573,9 @@
 
         function matchingProducts() {
             const term = searchTerm(document.getElementById('product-search').value);
-            return Object.entries(allProducts).filter(([, info]) =>
-                info.search.includes(term) || info.id.toLowerCase().includes(term));
+            return Object.entries(allProducts).filter(([key, info]) =>
+                (!info.unreported || selectedProducts.has(key)) &&
+                (info.search.includes(term) || info.id.toLowerCase().includes(term)));
         }
 
         function updateSelectButton(count) {
@@ -1322,9 +1589,9 @@
             return `${count.toLocaleString()} ${count === 1 ? 'match' : 'matches'} · ${(draftProducts ?? selectedProducts).size.toLocaleString()} selected`;
         }
 
-        // Supplemental Wake picks by exact NC code. Keep standard expressions and
+        // Supplemental NC picks by exact NC code. Keep standard expressions and
         // other sizes out even when their names overlap a special release.
-        const rareWakeCodes = new Set([
+        const rareNCCodes = new Set([
             '18023', '17113', '18059', '22696', // Woodford Double Double, Super Seasoned, Batch Proof, Double Oaked Rye
             '17639', '27242', // Jack Daniel's American Single Malt and Single Barrel Heritage
             '17021', '17022', '17139', // Barrell New Year 2027, Sweet Peat 22, Decade 2
@@ -1339,7 +1606,7 @@
 
         // Listed releases worth looking for beyond the rare bottle shortlist.
         const hiddenGemCodes = new Set([
-            ...rareWakeCodes,
+            ...rareNCCodes,
             '22065', '19945', '23566', '23087', // Heaven Hill Double Mash, McKenna, Elijah Craig and Larceny Barrel Proof
             '22417', '20054', '17868', '22528', // Willett 4 rye, Bourye, Angel's Envy tequila cask rye, Elijah Craig toasted rye
             '23449', '32519', '27001', '27006', // Green River Full Proof, Jack Daniel's Barrel Proof, Booker's, Baker's
@@ -1363,13 +1630,13 @@
             ['17112', [5000, 'Eagle Rare · 12 years, 95 proof']]
         ]);
 
-        function matchesWakeListing(item) {
+        function matchesNCListing(item) {
             if (item['bt.state'] !== 'NC') return false;
             const type = item['bt.listingType'];
             const code = item['bt.productId'];
             switch (selectedListing) {
                 case 'rare':
-                    return type === 'Allocation' || type === 'Limited' || rareWakeCodes.has(code);
+                    return type === 'Allocation' || type === 'Limited' || rareNCCodes.has(code);
                 case 'gems':
                     return type === 'Listed' && hiddenGemCodes.has(code);
                 case 'value': {
@@ -1382,8 +1649,13 @@
             }
         }
 
+        function boardInventory() {
+            return selectedBoard === 'all' ? allInventory : allInventory.filter(item => boardName(item) === selectedBoard);
+        }
+
         function updateProductList() {
-            listingInventory = selectedListing === 'all' ? allInventory : allInventory.filter(matchesWakeListing);
+            const rows = boardInventory();
+            listingInventory = selectedListing === 'all' ? rows : rows.filter(matchesNCListing);
 
             allProducts = Object.create(null);
             for (const item of listingInventory) {
@@ -1392,20 +1664,37 @@
                 const id = item['bt.productId'];
                 const info = allProducts[key] ??= {
                     name, id, state: item['bt.state'], listing: item['bt.listingType'], search: searchTerm(name),
-                    count: 0, quantity: 0, priceCents: item['bt.priceCents'], priceMonth: item['bt.priceMonth']
+                    count: 0, quantity: 0, other: 0, priceCents: item['bt.priceCents'], priceMonth: item['bt.priceMonth']
                 };
                 // Only advertise one picker price when every store agrees.
                 if (info.priceCents !== item['bt.priceCents'] || info.priceMonth !== item['bt.priceMonth']) {
                     info.priceCents = null;
                 }
-                info.count++;
-                info.quantity += item['bt.quantity'];
+                if (needsConfirmation(item)) {
+                    info.other += item['bt.quantity'];
+                } else {
+                    info.count++;
+                    info.quantity += item['bt.quantity'];
+                }
             }
-            // A selection hidden by a region or listing change must not block the new results.
+            // A board may monitor only a handful of PLUs. Keep selections that
+            // still match this region and listing, even if this board has no row.
+            if (selectedBoard !== 'all' && selectedProducts.size) {
+                for (const item of allInventory) {
+                    const key = productKey(item);
+                    if (!selectedProducts.has(key) || allProducts[key]) continue;
+                    if (selectedListing !== 'all' && !matchesNCListing(item)) continue;
+                    const name = item['bt.productName'];
+                    allProducts[key] = {
+                        name, id: item['bt.productId'], state: item['bt.state'], listing: item['bt.listingType'],
+                        search: searchTerm(name), count: 0, quantity: 0, other: 0, unreported: true
+                    };
+                }
+            }
             selectedProducts = new Set([...selectedProducts].filter(key => allProducts[key]));
-            const count = Object.keys(allProducts).length;
+            const count = Object.values(allProducts).filter(info => !info.unreported).length;
             const search = document.getElementById('product-search');
-            search.placeholder = count ? `Search ${count.toLocaleString()} product${count === 1 ? '' : 's'}…` : 'No products available';
+            search.placeholder = count ? `Search ${count.toLocaleString()} product${count === 1 ? '' : 's'}…` : 'No products reported';
             updateSelectedProductsDisplay();
         }
 
@@ -1531,7 +1820,7 @@
                 const empty = document.createElement('p');
                 empty.className = 'search-empty';
                 empty.setAttribute('role', 'status');
-                empty.textContent = 'No matching products. Try another name or product ID.';
+                empty.textContent = 'No matches in this report. Try another name or product ID.';
                 dropdown.appendChild(empty);
             }
             dropdown.style.display = 'block';
@@ -1569,7 +1858,11 @@
                 }
                 const details = document.createElement('small');
                 const category = ['rare', 'gems', 'value'].includes(selectedListing) ? ` · ${info.listing || 'Curated'}` : '';
-                details.textContent = `${info.state} ${info.id}${category} · ${info.quantity.toLocaleString()} bottle${info.quantity === 1 ? '' : 's'} at ${info.count} store${info.count === 1 ? '' : 's'}`;
+                const availability = [];
+                if (info.unreported) availability.push(`No report from ${selectedBoard}`);
+                if (info.count) availability.push(`${info.quantity.toLocaleString()} bottle${info.quantity === 1 ? '' : 's'} at ${info.count} store${info.count === 1 ? '' : 's'}`);
+                if (info.other) availability.push(`${info.other.toLocaleString()} to verify`);
+                details.textContent = `${info.state} ${info.id}${category} · ${availability.join(' · ')}`;
                 label.appendChild(details);
 
                 option.appendChild(checkbox);
@@ -1637,7 +1930,7 @@
                 chip.className = 'product-chip';
 
                 const name = document.createElement('span');
-                name.textContent = info.name;
+                name.textContent = info.unreported ? `${info.name} · No report` : info.name;
 
                 const remove = document.createElement('button');
                 remove.type = 'button';
@@ -1675,6 +1968,7 @@
             // If changing to a different region, reload inventory
             if (newRegion !== selectedRegion) {
                 selectedRegion = newRegion;
+                selectedBoard = 'all';
                 regionInitialized = true;
                 document.getElementById('product-search').value = '';
                 try {
@@ -1699,11 +1993,30 @@
                 return;
             }
             listingFilter.hidden = region !== 'NC';
+            document.getElementById('nc-coverage').hidden = region !== 'NC' && region !== 'all';
+            document.getElementById('va-coverage').hidden = region !== 'VA' && region !== 'all';
+            const titles = { NC: 'NC coverage & other boards', VA: 'Virginia coverage & releases' };
+            if (durhamWatch.length && (selectedBoard === 'all' || selectedBoard === 'Durham')) {
+                const stocked = durhamWatch.filter(row => row.status === 'stocked').length;
+                titles.NC = `Durham · ${durhamWatch.length} watched · ${stocked} reporting stock`;
+            }
+            document.getElementById('coverage-title').textContent = titles[region] || 'Inventory coverage & releases';
+        }
+
+        function filterByBoard() {
+            selectedBoard = document.getElementById('board-select').value;
+            refreshFilters();
         }
 
         function filterByListing() {
             const select = document.getElementById('listing-select');
             selectedListing = select.value;
+            refreshFilters();
+        }
+
+        function refreshFilters() {
+            updateListingVisibility(selectedRegion);
+            updateFreshness();
             document.getElementById('product-search').value = '';
             closeDropdown();
             updateProductList();
@@ -1719,11 +2032,14 @@
             updateStats(filtered);
             document.getElementById('empty-results').hidden = filtered.length > 0;
             if (!filtered.length) {
-                const canReset = selectedListing !== 'all' || selectedProducts.size > 0;
+                const canReset = selectedBoard !== 'all' || selectedListing !== 'all' || selectedProducts.size > 0;
                 document.getElementById('empty-message').textContent = canReset
                     ? 'No inventory matches these filters. Try another listing type or reset the filters.'
                     : 'No in-stock products reported. Choose another region or check back later.';
-                if (selectedListing === 'value' && !listingInventory.length) {
+                if (selectedProducts.size && selectedBoard !== 'all') {
+                    document.getElementById('empty-message').textContent =
+                        `No report for your selection from ${selectedBoard}. Try All boards or reset the filters.`;
+                } else if (selectedListing === 'value' && !listingInventory.length) {
                     document.getElementById('empty-message').textContent =
                         'No picks have a reported price within our Best Value limits. Try All Types for bottles without prices.';
                 }
@@ -1752,14 +2068,17 @@
             for (const item of inventory) {
                 const id = item['bt.storeId'];
                 const state = item['bt.state'];
-                const key = `${state}:${id}`;
+                const key = storeKey(item);
                 if (!groups.has(key)) {
-                    const name = state === 'VA' ? `Virginia ABC #${id}` : id;
-                    groups.set(key, { name, items: [], quantity: 0 });
+                    const address = item['bt.storeAddress'] || id;
+                    const board = boardName(item);
+                    const name = state === 'VA' ? `Virginia ABC #${id}` : board ? `${address} · ${board}` : address;
+                    groups.set(key, { name, items: [], quantity: 0, other: 0 });
                 }
                 const store = groups.get(key);
                 store.items.push(item);
                 store.quantity += item['bt.quantity'];
+                if (needsConfirmation(item)) store.other += item['bt.quantity'];
                 const { lat, lon } = item['geo.location'] || {};
                 // Unknown store addresses are reported as (0, 0). Keep them in the list.
                 if (!store.position && Number.isFinite(lat) && Number.isFinite(lon) &&
@@ -1808,6 +2127,8 @@
                     summary.appendChild(storeAddress(store));
                     const counts = document.createElement('small');
                     counts.textContent = `${store.items.length.toLocaleString()} product${store.items.length === 1 ? '' : 's'} · ${store.quantity.toLocaleString()} bottle${store.quantity === 1 ? '' : 's'}`;
+                    if (store.other) counts.textContent += store.other === store.quantity ? ' to verify'
+                        : ` · ${store.other.toLocaleString()} to verify`;
                     summary.appendChild(counts);
                     details.appendChild(summary);
                     // A single store can carry thousands of products. Build rows on demand.
@@ -1879,11 +2200,12 @@
 
         function drawMarkers(located) {
             for (const store of located) {
-                const color = store.quantity > 10 ? 'green' : store.quantity > 5 ? 'orange' : 'red';
+                const color = store.other ? 'purple' : store.quantity > 10 ? 'green' : store.quantity > 5 ? 'orange' : 'red';
                 const marker = new google.maps.Marker({
                     position: store.position,
                     map,
-                    title: `${store.name} · ${store.quantity.toLocaleString()} bottle${store.quantity === 1 ? '' : 's'}`,
+                    title: `${store.name} · ${store.quantity.toLocaleString()} bottle${store.quantity === 1 ? '' : 's'}` +
+                        (store.other ? ` · ${store.other.toLocaleString()} to verify` : ''),
                     icon: `https://maps.google.com/mapfiles/ms/icons/${color}-dot.png`
                 });
                 marker.addListener('click', () => {
@@ -1913,11 +2235,11 @@
         }
 
         function storeAddress(store) {
-            // Wake supplies street addresses. Virginia supplies store numbers and coordinates.
-            // Let Maps choose the origin without including the user's position in the URL.
-            const destination = store.items[0]['bt.state'] === 'VA' && store.position
+            // Board labels and opaque store identifiers do not belong in a directions query.
+            const first = store.items[0];
+            const destination = first['bt.storeAddress'] || (first['bt.state'] === 'VA' && store.position
                 ? `${store.position.lat},${store.position.lng}`
-                : store.name;
+                : first['bt.storeId']);
             const link = document.createElement('a');
             link.href = 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(destination);
             link.className = 'store-address';
@@ -2057,14 +2379,29 @@
             const content = document.createElement('div');
             const first = store.items[0];
             const url = first['bt.storeurl'];
-            if (typeof url === 'string' && /^https:\/\/(?:www\.)?(?:abc\.virginia\.gov|wakeabc\.com)\//i.test(url)) {
+            const board = boardName(first);
+            const source = first['bt.state'] === 'VA' ? 'Virginia' : board;
+            const links = {
+                Virginia: [/^https:\/\/(?:www\.)?abc\.virginia\.gov\//i, 'View Virginia ABC store ↗'],
+                Wake: [/^https:\/\/(?:www\.)?wakeabc\.com\//i, 'Search Wake ABC ↗'],
+                Durham: [/^https:\/\/www\.durhamabc\.com\/stores\/\d+$/i, 'View Durham ABC store ↗'],
+                'New Hanover': [/^https:\/\/nh\.abcgo\.app\/$/i, 'Search New Hanover ABC ↗']
+            };
+            if (Object.hasOwn(links, source) && typeof url === 'string' && links[source][0].test(url)) {
                 const link = document.createElement('a');
                 link.href = url;
                 link.target = '_blank';
                 link.rel = 'noopener noreferrer';
                 link.className = 'store-link';
-                link.textContent = first['bt.state'] === 'NC' ? 'Search Wake ABC ↗' : 'View Virginia ABC store ↗';
+                link.textContent = links[source][1];
                 content.appendChild(link);
+            }
+
+            if (first['bt.mixedUse']) {
+                const note = document.createElement('p');
+                note.className = 'stock-note';
+                note.textContent = 'Mixed-use store. Counts may include orders for bars and restaurants.';
+                content.appendChild(note);
             }
 
             store.items.sort((a, b) => a['bt.productName'].localeCompare(b['bt.productName']));
@@ -2075,7 +2412,7 @@
             function addProducts() {
                 const page = store.items.slice(shown, shown + 50);
                 let checks = [];
-                if (first['bt.state'] === 'NC') {
+                if (first['bt.state'] === 'NC' && board === 'Wake') {
                     try { checks = readShelfChecks(); } catch { /* Show storage errors when the dialog opens. */ }
                 }
                 for (const item of page) {
@@ -2096,7 +2433,12 @@
                         why.textContent = `${reason} · Pick at ${retailPrice(limit)} or less`;
                         label.appendChild(why);
                     }
-                    if (item['bt.state'] === 'NC' && item['bt.county'] === 'Wake') {
+                    if (item['bt.sourceDate']) {
+                        const date = document.createElement('small');
+                        date.textContent = `Board record dated ${item['bt.sourceDate']}`;
+                        label.appendChild(date);
+                    }
+                    if (item['bt.state'] === 'NC' && boardName(item) === 'Wake') {
                         const { level, reason } = wakeConfidence(item);
                         const status = document.createElement('small');
                         status.className = 'availability ' + level;
@@ -2114,9 +2456,15 @@
                     }
                     const quantity = document.createElement('span');
                     const count = item['bt.quantity'];
-                    const level = count > 5 ? 'high' : count > 2 ? 'medium' : 'low';
+                    const level = needsConfirmation(item) ? 'check' : count > 5 ? 'high' : count > 2 ? 'medium' : 'low';
                     quantity.className = `info-value quantity-${level}`;
                     quantity.textContent = `${count.toLocaleString()} bottle${count === 1 ? '' : 's'}`;
+                    if (level === 'check') {
+                        const note = document.createElement('small');
+                        note.className = 'stock-note';
+                        note.textContent = 'Call ahead';
+                        quantity.appendChild(note);
+                    }
                     row.append(label, quantity);
                     content.appendChild(row);
                 }
@@ -2136,9 +2484,21 @@
         }
 
         function updateStats(inventory) {
-            const totalItems = inventory.reduce((sum, item) => sum + item['bt.quantity'], 0);
+            let totalItems = 0;
+            let other = 0;
+            for (const item of inventory) {
+                if (needsConfirmation(item)) other += item['bt.quantity'];
+                else totalItems += item['bt.quantity'];
+            }
+            document.getElementById('bottle-label').textContent = other ? 'Retail:' : 'Bottles:';
+            document.getElementById('verify-stat').hidden = !other;
+            document.getElementById('verify-hint').hidden = !other;
+            document.getElementById('other-counts').textContent = other.toLocaleString();
+            const note = document.getElementById('coverage-counts');
+            note.hidden = !other;
+            note.textContent = 'The retail count excludes bottles at mixed-use stores and records dated more than a week ago. These bottles appear under “To verify” and remain visible in store and product results.';
             const uniqueProducts = new Set(inventory.map(productKey)).size;
-            const uniqueStores = new Set(inventory.map(item => `${item['bt.state']}:${item['bt.storeId']}`)).size;
+            const uniqueStores = new Set(inventory.map(storeKey)).size;
             document.getElementById('total-items').textContent = totalItems.toLocaleString();
             document.getElementById('unique-products').textContent = uniqueProducts.toLocaleString();
             document.getElementById('stores-count').textContent = uniqueStores.toLocaleString();
@@ -2146,14 +2506,26 @@
 
         function updateFreshness() {
             // Freshness describes the loaded data even when the current filters match nothing.
-            const latestTimestamp = allInventory.reduce((latest, item) => {
+            let latestRecord = '';
+            let latestTimestamp = -Infinity;
+            if (selectedBoard === 'Durham' || selectedBoard === 'all') {
+                for (const check of durhamWatch) latestTimestamp = Math.max(latestTimestamp, Date.parse(check.observedAt));
+            }
+            for (const item of boardInventory()) {
+                const record = item['bt.sourceDate'];
+                if (record) {
+                    // An offline import time says nothing about when stock was checked.
+                    if (record > latestRecord) latestRecord = record;
+                    continue;
+                }
                 const timestamp = new Date(item['@timestamp']).getTime();
-                return Number.isFinite(timestamp) ? Math.max(latest, timestamp) : latest;
-            }, -Infinity);
-            const lastUpdated = document.getElementById('last-updated');
-            lastUpdated.textContent = Number.isFinite(latestTimestamp)
+                if (Number.isFinite(timestamp)) latestTimestamp = Math.max(latestTimestamp, timestamp);
+            }
+            const checked = Number.isFinite(latestTimestamp);
+            document.getElementById('freshness-label').textContent = !checked && latestRecord ? 'Latest record:' : 'Last checked:';
+            document.getElementById('last-updated').textContent = checked
                 ? new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short' }).format(latestTimestamp)
-                : 'Not available';
+                : latestRecord || 'Not available';
         }
 
         function showError(message) {

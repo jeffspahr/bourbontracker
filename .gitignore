@@ -21,6 +21,11 @@
 inventory.json
 /inventory-va.json
 /inventory-nc.json
+inventory-checks.state
+durham-history.jsonl
+/inventory-durham.json
+/durham-watch.json
+/refresh-cache/
 inventory-test.json
 *.previous
 

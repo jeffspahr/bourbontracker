@@ -15,6 +15,7 @@ on:
       - 'logo*.svg'
       - 'social-preview.svg'
       - 'scripts/stage-inventory.sh'
+      - 'scripts/embed-watch.cjs'
       - '.github/workflows/deploy-cloudflare.yml'
 
 permissions:
@@ -26,7 +27,7 @@ jobs:
     if: >-
       github.ref == 'refs/heads/main' &&
       (github.event_name != 'workflow_run' ||
-       (vars.CASK_WATCH_R2_WEB != 'true' &&
+       ((vars.CASK_WATCH_R2_WEB != 'true' || vars.NC_BOARDS != '') &&
         github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.head_repository.full_name == github.repository))
     concurrency:
@@ -41,7 +42,7 @@ jobs:
           ref: refs/heads/main
 
       - name: Download latest inventory artifacts
-        if: vars.CASK_WATCH_R2_WEB != 'true'
+        if: vars.CASK_WATCH_R2_WEB != 'true' || vars.NC_BOARDS == 'wake,durham'
         uses: dawidd6/action-download-artifact@v28
         with:
           workflow: inventory-refresh.yml
@@ -52,9 +53,10 @@ jobs:
           path: snapshots
 
       - name: Verify both regions from the same successful refresh
-        if: vars.CASK_WATCH_R2_WEB != 'true'
+        if: vars.CASK_WATCH_R2_WEB != 'true' || vars.NC_BOARDS == 'wake,durham'
         env:
           MIN_RUN: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.run_number || 0 }}
+          R2_WEB: ${{ vars.CASK_WATCH_R2_WEB }}
         run: bash scripts/stage-inventory.sh
 
       - name: Stage only the frontend when the protected stock routes are active
@@ -63,7 +65,7 @@ jobs:
           STOCK_ORIGIN: ${{ vars.CASK_WATCH_STOCK_ORIGIN }}
         run: |
           test "$STOCK_ORIGIN" = 'https://cask-watch-stock.spahrj.workers.dev'
-          mkdir deploy
+          mkdir -p deploy
 
       - name: Prepare deployment with embedded API key
         run: |
@@ -71,6 +73,10 @@ jobs:
           cp favicon.svg social-preview.svg logo*.svg deploy/
           # Inject API key directly into index.html (bypasses Cloudflare Access issue)
           sed 's|<script src="config.js".*</script>|<script>const GOOGLE_MAPS_API_KEY = "${{ secrets.GOOGLE_MAPS_API_KEY }}"; loadGoogleMaps();</script>|' index.html > deploy/index.html
+          # Include the small board report even when the two regional files come from R2.
+          for watch in snapshots/inventory-*/durham-watch.json; do
+            if [[ -f "$watch" ]]; then node scripts/embed-watch.cjs deploy/index.html "$watch"; fi
+          done
           ls -lah deploy/
 
       - name: Publish to Cloudflare Pages

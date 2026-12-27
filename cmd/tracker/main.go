@@ -1,16 +1,16 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
 	"os"
 	"path/filepath"
-	"slices"
 	"time"
 
-	"github.com/jeffspahr/bourbontracker/pkg/nc/wake"
+	"github.com/jeffspahr/bourbontracker/pkg/nc/newhanover"
 	"github.com/jeffspahr/bourbontracker/pkg/tracker"
 	vaabc "github.com/jeffspahr/bourbontracker/pkg/va/abc"
 )
@@ -18,11 +18,15 @@ import (
 var (
 	storesFile     = flag.String("stores", "stores", "Path to stores file (VA ABC)")
 	productsFile   = flag.String("products", "products.json", "Path to products file (VA ABC)")
-	ncProductsFile = flag.String("nc-products", "nc-products.json", "Path to NC products file (Wake County)")
+	ncProductsFile = flag.String("nc-products", "nc-products.json", "Path to the shared NC product catalog")
 	outputVAFile   = flag.String("output-va", "inventory-va.json", "Path to VA output JSON file")
 	outputNCFile   = flag.String("output-nc", "inventory-nc.json", "Path to NC output JSON file")
 	enableVA       = flag.Bool("va", true, "Enable Virginia ABC tracker")
-	enableWake     = flag.Bool("wake", false, "Enable Wake County NC tracker")
+	enableWake     = flag.Bool("wake", false, "Include Wake County (also selectable with -nc-boards)")
+	ncBoards       = flag.String("nc-boards", "", "Comma-separated NC ABC boards ("+boardNames()+")")
+	newHanoverDir  = flag.String("newhanover-dir", "", "Import local New Hanover ABC board records from this directory (offline only)")
+	historyDir     = flag.String("nc-history-dir", "", "Existing directory for rolling NC board observations")
+	ncWatch        = flag.String("nc-watch", "", "Up to 24 NC codes for new boards, comma-separated (defaults to a bourbon shortlist)")
 )
 
 type inventoryOutput struct {
@@ -33,7 +37,26 @@ type inventoryOutput struct {
 
 func main() {
 	flag.Parse()
-	if *enableVA && *enableWake {
+	boards, err := selectBoards(*ncBoards, *enableWake, *ncProductsFile, *ncWatch)
+	if err != nil {
+		log.Fatal(err)
+	}
+	var imported []tracker.InventoryItem
+	if *newHanoverDir != "" {
+		source, err := newhanover.New(*ncProductsFile, *newHanoverDir)
+		if err != nil {
+			log.Fatal(err)
+		}
+		imported, err = source.Track()
+		if err != nil {
+			log.Fatal(err)
+		}
+	}
+	enableNC := len(boards) != 0 || *newHanoverDir != ""
+	if !*enableVA && !enableNC {
+		log.Fatal("No trackers enabled. Use -va, -wake, -nc-boards or -newhanover-dir.")
+	}
+	if *enableVA && enableNC {
 		vaPath, vaErr := filepath.Abs(*outputVAFile)
 		ncPath, ncErr := filepath.Abs(*outputNCFile)
 		if vaErr != nil || ncErr != nil || vaPath == ncPath {
@@ -44,8 +67,33 @@ func main() {
 	var vaInventory []tracker.InventoryItem
 	var ncInventory []tracker.InventoryItem
 
+	// Check restrictions and cache integrity before contacting any board or VA.
+	var state tracker.CheckState
+	var previous []tracker.InventoryItem
+	var statePath string
+	if enableNC {
+		state, statePath, err = tracker.LoadChecks(*outputNCFile)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err := checkBoardAccess(boards, state); err != nil {
+			log.Fatal(err)
+		}
+		previous, err = loadExistingInventory(*outputNCFile)
+		if err != nil {
+			log.Fatal(err)
+		}
+	}
+
 	// Run VA tracker
 	if *enableVA {
+		vaState, vaStatePath, err := tracker.LoadChecks(*outputVAFile)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if stop := vaState["Virginia"].Stop; stop.Active() {
+			log.Fatal(stop)
+		}
 		va, err := vaabc.New(*storesFile, *productsFile)
 		if err != nil {
 			log.Fatalf("Failed to initialize VA ABC tracker: %v", err)
@@ -60,6 +108,9 @@ func main() {
 		duration := time.Since(startTime)
 
 		if err != nil {
+			if saveErr := vaState.SaveStop(vaStatePath, "Virginia", err); saveErr != nil {
+				log.Printf("Failed to preserve Virginia cooldown: %v", saveErr)
+			}
 			log.Fatalf("ERROR: %s tracker failed: %v\n", va.Name(), err)
 		}
 
@@ -69,42 +120,25 @@ func main() {
 		vaInventory = items
 	}
 
-	// Run Wake County tracker
-	if *enableWake {
-		// Load existing NC inventory for caching
-		existingNCInventory := loadExistingInventory(*outputNCFile)
-
-		wakeTracker, err := wake.New(*ncProductsFile)
+	if enableNC {
+		ncInventory, err = refreshNC(context.Background(), boards, previous, state)
 		if err != nil {
-			log.Fatalf("Failed to initialize Wake County tracker: %v", err)
+			// Persist server cooldowns even when the inventory cannot be published.
+			if saveErr := state.Write(statePath); saveErr != nil {
+				log.Printf("Failed to preserve NC cooldowns: %v", saveErr)
+			}
+			log.Fatalf("NC tracker failed; cached inventory unchanged: %v", err)
 		}
-
-		existingNCInventory = currentWakeInventory(existingNCInventory, wakeTracker.ProductCodes())
-		// Determine which products need updating based on age and listing type
-		productsToUpdate := getProductsNeedingUpdate(wakeTracker, existingNCInventory)
-		wakeTracker.SetProductsToTrack(productsToUpdate)
-
-		fmt.Fprintf(os.Stderr, "Running %s tracker...\n", wakeTracker.Name())
-		fmt.Fprintf(os.Stderr, "  Stores: %d\n", wakeTracker.StoreCount())
-		fmt.Fprintf(os.Stderr, "  Products: %d (updating %d)\n", len(wakeTracker.ProductCodes()), len(productsToUpdate))
-
-		startTime := time.Now()
-		items, err := wakeTracker.Track()
-		duration := time.Since(startTime)
-
-		if err != nil {
-			log.Fatalf("ERROR: %s tracker failed; cached inventory unchanged: %v", wakeTracker.Name(), err)
+		if *historyDir != "" {
+			for _, board := range boards {
+				if source, ok := board.source.(interface{ SaveHistory(string) error }); ok {
+					if err := source.SaveHistory(*historyDir); err != nil {
+						log.Fatalf("Failed to record %s history: %v", board.name, err)
+					}
+				}
+			}
 		}
-		fmt.Fprintf(os.Stderr, "  Completed in %v\n", duration)
-		fmt.Fprintf(os.Stderr, "  Found %d items\n", len(items))
-
-		// Track succeeds only when every selected product was refreshed. Include
-		// successful zero-stock products when removing their previous records.
-		ncInventory = mergeInventory(existingNCInventory, items, productsToUpdate)
-	}
-
-	if !*enableVA && !*enableWake {
-		log.Fatal("No trackers enabled. Use -va or -wake flags.")
+		ncInventory = append(ncInventory, imported...)
 	}
 
 	// Do not advance one regional snapshot if the other lookup failed.
@@ -113,9 +147,12 @@ func main() {
 			log.Fatalf("Failed to write VA inventory file: %v", err)
 		}
 	}
-	if *enableWake {
+	if enableNC {
 		if err := writeInventory(inventoryOutput{label: "NC", path: *outputNCFile, items: ncInventory}); err != nil {
 			log.Fatalf("Failed to write NC inventory file: %v", err)
+		}
+		if err := state.Write(statePath); err != nil {
+			log.Fatalf("Failed to write NC check times: %v", err)
 		}
 	}
 
@@ -125,7 +162,7 @@ func main() {
 	if *enableVA {
 		fmt.Fprintf(os.Stderr, "  VA: %d items\n", len(vaInventory))
 	}
-	if *enableWake {
+	if enableNC {
 		fmt.Fprintf(os.Stderr, "  NC: %d items\n", len(ncInventory))
 	}
 }
@@ -154,120 +191,26 @@ func writeInventory(output inventoryOutput) error {
 	return nil
 }
 
-// loadExistingInventory loads the existing inventory file
-func loadExistingInventory(filename string) []tracker.InventoryItem {
+// Only a missing file is a cold start. A damaged cache must not silently
+// trigger thousands of requests and overwrite the prior snapshot.
+func loadExistingInventory(filename string) ([]tracker.InventoryItem, error) {
 	data, err := os.ReadFile(filename)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
 	if err != nil {
-		// File doesn't exist or can't be read, return empty inventory
-		fmt.Fprintf(os.Stderr, "No existing inventory found, will create fresh data\n")
-		return []tracker.InventoryItem{}
+		return nil, fmt.Errorf("cannot read inventory cache: %w", err)
 	}
-
 	var inventory []tracker.InventoryItem
-	if err := json.Unmarshal(data, &inventory); err != nil {
-		fmt.Fprintf(os.Stderr, "Failed to parse existing inventory: %v\n", err)
-		return []tracker.InventoryItem{}
+	if err := json.Unmarshal(data, &inventory); err != nil || inventory == nil {
+		return nil, fmt.Errorf("invalid inventory cache in %s: expected a JSON array of stock records", filename)
 	}
-
-	return inventory
-}
-
-// A removed catalog entry is never queried again, so drop its stale rows before merging.
-func currentWakeInventory(cache []tracker.InventoryItem, codes []string) []tracker.InventoryItem {
-	active := make(map[string]bool)
-	for _, code := range codes {
-		active[code] = true
-	}
-	return slices.DeleteFunc(cache, func(item tracker.InventoryItem) bool {
-		return item.State != "NC" || item.County != "Wake" || !active[item.ProductID]
-	})
-}
-
-// getProductsNeedingUpdate determines which NC products need updating
-func getProductsNeedingUpdate(wakeTracker *wake.Tracker, existingInventory []tracker.InventoryItem) []string {
-	// Only reuse observations made under the current listing. A type change
-	// affects the map and how long the stock stays fresh.
-	productTimestamps := make(map[string]time.Time)
-	reclassified := make(map[string]bool)
-
-	for _, item := range existingInventory {
-		// Only consider NC Wake County items
-		if item.State != "NC" || item.County != "Wake" {
-			continue
-		}
-
-		productID := item.ProductID
-		if item.ListingType != wakeTracker.ListingType(productID) {
-			reclassified[productID] = true
-			continue
-		}
-		if ts, exists := productTimestamps[productID]; !exists || item.Timestamp.After(ts) {
-			productTimestamps[productID] = item.Timestamp
+	for i, row := range inventory {
+		if row.State != "NC" || (row.Board == "" && row.County == "") || row.ProductID == "" || row.Quantity <= 0 {
+			return nil, fmt.Errorf("invalid NC inventory cache entry %d in %s", i+1, filename)
 		}
 	}
-
-	// Determine which products need updating
-	var productsToUpdate []string
-	now := time.Now()
-
-	// Load NC products to get all product codes
-	allProducts := wakeTracker.ProductCodes()
-
-	for _, ncCode := range allProducts {
-		timestamp, exists := productTimestamps[ncCode]
-		if !exists || reclassified[ncCode] {
-			productsToUpdate = append(productsToUpdate, ncCode)
-			continue
-		}
-
-		age := now.Sub(timestamp)
-
-		// "Listed" products: update every 24 hours
-		// Other types (Limited, Allocation, Barrel, Christmas): update every hour
-		ttl := time.Hour
-		if wakeTracker.ListingType(ncCode) == "Listed" {
-			ttl = 24 * time.Hour
-		}
-		if age < 0 || age >= ttl {
-			productsToUpdate = append(productsToUpdate, ncCode)
-		}
-	}
-
-	return productsToUpdate
-}
-
-// mergeInventory replaces only successfully refreshed Wake products, including
-// those with zero stock. Call only after the entire selected refresh succeeds.
-func mergeInventory(existing, new []tracker.InventoryItem, refreshedProducts []string) []tracker.InventoryItem {
-	updatedProducts := make(map[string]bool)
-	for _, code := range refreshedProducts {
-		updatedProducts[code] = true
-	}
-
-	type stockKey struct{ product, store string }
-	previous := make(map[stockKey]tracker.InventoryItem)
-	// Allocate only for retained items, without summing input lengths or
-	// reserving space for records that will be discarded.
-	merged := make([]tracker.InventoryItem, 0)
-	for _, item := range existing {
-		// Skip NC items that were updated
-		if item.State == "NC" && item.County == "Wake" && updatedProducts[item.ProductID] {
-			previous[stockKey{item.ProductID, item.StoreID}] = item
-			continue
-		}
-		// Keep VA items and NC items that weren't updated
-		merged = append(merged, item)
-	}
-
-	for _, item := range new {
-		prior, ok := previous[stockKey{item.ProductID, item.StoreID}]
-		if ok && item.State == "NC" && item.County == "Wake" && item.ListingType == prior.ListingType {
-			recordWakeHistory(&item, prior)
-		}
-		merged = append(merged, item)
-	}
-
-	return merged
+	return inventory, nil
 }
 
 // A missing store row is not an observed zero. Compare only consecutive

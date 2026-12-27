@@ -2,7 +2,10 @@ module github.com/jeffspahr/bourbontracker
 
 go 1.25.0
 
-require github.com/PuerkitoBio/goquery v1.10.1
+require (
+	github.com/PuerkitoBio/goquery v1.10.1
+	github.com/temoto/robotstxt v1.1.2
+)
 
 require (
 	github.com/andybalholm/cascadia v1.3.3 // indirect

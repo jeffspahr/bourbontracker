@@ -26,7 +26,7 @@ echo '[]' > snapshots/inventory-42/inventory-va.json
 cat > snapshots/inventory-42/inventory-nc.json <<'JSON'
 [
   {"bt.state":"NC","bt.county":"Wake","bt.productId":"00001","bt.productName":"Off report","bt.listingType":"Listed","bt.quantity":4},
-  {"bt.state":"NC","bt.county":"Wake","bt.productId":"00003","bt.productName":"Only in cache","bt.listingType":"Limited","bt.quantity":2}
+  {"bt.state":"NC","bt.county":"Durham","bt.board":"Durham","bt.productId":"00003","bt.productName":"Only in cache","bt.listingType":"Limited","bt.quantity":2}
 ]
 JSON
 prepare
@@ -100,5 +100,125 @@ for invalid in 'null' '[]' '[{}]' '[{"nc_code":"00001"},{"nc_code":"00001"}]' \
   if prepare >log 2>&1; then
     echo "Accepted damaged previous catalog $invalid"
     exit 1
+  fi
+done
+
+# Simulate the Actions cache lifecycle with no GitHub or board traffic.
+mkdir -p "$tmp/bin"
+export PATH="$tmp/bin:$PATH" GITHUB_REPOSITORY=sample/repo GITHUB_REPOSITORY_ID=17
+export GITHUB_RUN_ATTEMPT=1 GITHUB_RUN_NUMBER=42
+export fixtures="$tmp"
+cat > "$tmp/bin/gh" <<'SH'
+#!/bin/bash
+set -euo pipefail
+case "$*" in
+  'api repos/sample/repo/actions/artifacts?name=inventory-checks&per_page=100')
+    cat "$fixtures/artifacts"
+    ;;
+  'api repos/sample/repo/actions/workflows/inventory-refresh.yml/runs?branch=main&status=completed&per_page=1')
+    echo '{"workflow_runs":[{"id":41}]}'
+    ;;
+  'api repos/sample/repo/actions/runs/41/jobs?per_page=10')
+    cat "$fixtures/jobs"
+    ;;
+  'api repos/sample/repo/actions/runs/42')
+    cat "$fixtures/run"
+    ;;
+  'run download 42 --repo sample/repo --name inventory-checks --dir refresh-cache')
+    cp "$fixtures/initial/refresh-cache/"* refresh-cache/
+    ;;
+  *) echo "Unexpected gh call: $*" >&2; exit 2 ;;
+esac
+SH
+chmod +x "$tmp/bin/gh"
+cache() {
+  bash "$root/scripts/inventory-cache.sh" "$@"
+}
+
+start_run first
+echo '{"artifacts":[],"total_count":0}' > "$tmp/artifacts"
+GITHUB_RUN_NUMBER=1 cache restore
+jq -e '. == {}' inventory-checks.state >/dev/null
+
+start_run deleted
+echo '{"jobs":[{"steps":[{"name":"Refresh Virginia"}]}]}' > "$tmp/jobs"
+if cache restore >log 2>&1 || [[ -f inventory-checks.state ]]; then
+  echo 'Forgot restrictions after cache deletion'
+  exit 1
+fi
+grep -q 'Refresh cache missing' log
+
+start_run initial
+echo '{"jobs":[{"steps":[{"name":"Run tracker (VA + Wake County)"}]}]}' > "$tmp/jobs"
+cache restore
+jq -e '. == {}' inventory-checks.state >/dev/null
+cp ../expansion/{inventory-nc,nc-catalog}.json .
+# NC completes but the Virginia rules check fails. No VA result can be staged.
+echo '{"Virginia":{"stop":{"host":"example.test","status":403,"stage":"robots.txt"}}}' > inventory-checks.state
+cache save success
+[[ ! -e refresh-cache/inventory-va.json ]]
+if bash "$root/scripts/stage-inventory.sh" >log 2>&1; then
+  echo 'Staged an incomplete refresh'
+  exit 1
+fi
+
+# A failed run or the previous attempt of the same run must still be usable.
+cat > "$tmp/artifacts" <<'JSON'
+{"total_count":3,"artifacts":[
+  {"name":"inventory-checks","expired":false,"created_at":"2026-12-25T00:00:00Z","workflow_run":{"id":41,"repository_id":17,"head_repository_id":17,"head_branch":"main"}},
+  {"name":"inventory-checks","expired":false,"created_at":"2026-12-26T00:00:00Z","workflow_run":{"id":42,"repository_id":17,"head_repository_id":17,"head_branch":"main"}},
+  {"name":"inventory-checks","expired":false,"created_at":"2026-12-27T00:00:00Z","workflow_run":{"id":43,"repository_id":17,"head_repository_id":18,"head_branch":"main"}}
+]}
+JSON
+echo '{"path":".github/workflows/inventory-refresh.yml","head_branch":"main","event":"schedule"}' > "$tmp/run"
+start_run retry
+GITHUB_RUN_ATTEMPT=2 cache restore
+cmp inventory-checks.state ../initial/inventory-checks.state
+cp -R ../legacy/snapshots .
+prepare
+cmp inventory-nc.json ../initial/inventory-nc.json
+cmp nc-catalog.json ../initial/nc-catalog.json
+# A later NC failure preserves both the older good files and the new stop.
+echo '[]' > inventory-nc.json
+echo '[]' > nc-catalog.json
+jq '.Durham.stop = {"host":"second.test","status":403,"stage":"data"}' ../initial/inventory-checks.state > inventory-checks.state
+cache save failure
+cmp refresh-cache/inventory-nc.json ../initial/inventory-nc.json
+cmp refresh-cache/nc-catalog.json ../initial/nc-catalog.json
+cmp refresh-cache/inventory-checks.state inventory-checks.state
+
+for broken in missing-stock missing-catalog malformed-stock; do
+  start_run "$broken"
+  cache restore
+  cp -R ../legacy/snapshots .
+  case $broken in
+    missing-stock) rm refresh-cache/inventory-nc.json ;;
+    missing-catalog) rm refresh-cache/nc-catalog.json ;;
+    malformed-stock) echo '[{"bt.state":"VA"}]' > refresh-cache/inventory-nc.json ;;
+  esac
+  if prepare >log 2>&1; then
+    echo "Accepted damaged cache: $broken"
+    exit 1
+  fi
+done
+
+cp "$tmp/run" "$tmp/valid-run"
+for broken in state-missing wrong-event expired list-error; do
+  start_run "$broken"
+  cp "$tmp/valid-run" "$tmp/run"
+  case $broken in
+    state-missing) mv ../initial/refresh-cache/inventory-checks.state "$tmp/state" ;;
+    wrong-event)
+      echo '{"path":".github/workflows/inventory-refresh.yml","head_branch":"main","event":"pull_request"}' > "$tmp/run"
+      ;;
+    expired) echo '{"total_count":1,"artifacts":[{"name":"inventory-checks","expired":true,"workflow_run":{"id":42,"head_branch":"main","repository_id":17,"head_repository_id":17}}]}' > "$tmp/artifacts" ;;
+    list-error) rm "$tmp/artifacts" ;;
+  esac
+  if cache restore >log 2>&1 || [[ -f inventory-checks.state ]]; then
+    echo "Restored untrusted state: $broken"
+    exit 1
+  fi
+  if [[ $broken == state-missing ]]; then
+    mv "$tmp/state" ../initial/refresh-cache/inventory-checks.state
   fi
 done

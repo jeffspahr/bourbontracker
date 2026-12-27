@@ -10,6 +10,7 @@ import (
 // InventoryItem represents a single bourbon product at a specific store location
 type InventoryItem struct {
 	Timestamp        time.Time `json:"@timestamp"`
+	SourceDate       string    `json:"bt.sourceDate,omitempty"` // YYYY-MM-DD as reported by the board
 	ProductName      string    `json:"bt.productName"`
 	ProductID        string    `json:"bt.productId"`
 	Location         Location  `json:"geo.location"`
@@ -19,10 +20,13 @@ type InventoryItem struct {
 	UnchangedSince   int64     `json:"bt.unchangedSince,omitempty"`   // Unix seconds, Wake only
 	PreviousQuantity int       `json:"bt.previousQuantity,omitempty"` // Last observed count when it changed
 	StoreID          string    `json:"bt.storeId"`
+	StoreAddress     string    `json:"bt.storeAddress,omitempty"`
+	MixedUse         bool      `json:"bt.mixedUse,omitempty"` // Count may include mixed-beverage orders
 	StoreURL         string    `json:"bt.storeurl"`
-	State            string    `json:"bt.state"`       // VA, NC, etc.
-	County           string    `json:"bt.county"`      // For NC counties
-	ListingType      string    `json:"bt.listingType"` // Listed, Limited, Allocation, Barrel, Christmas
+	State            string    `json:"bt.state"`           // VA, NC, etc.
+	Board            string    `json:"bt.board,omitempty"` // NC ABC board (may differ from the county)
+	County           string    `json:"bt.county"`          // For NC counties
+	ListingType      string    `json:"bt.listingType"`     // Listed, Limited, Allocation, Barrel, Christmas
 }
 
 var pricePattern = regexp.MustCompile(`^\$?([0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.([0-9]{1,2}))?(?: USD)?$`)

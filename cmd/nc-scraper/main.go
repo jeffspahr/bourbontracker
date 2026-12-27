@@ -12,10 +12,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/PuerkitoBio/goquery"
-	"github.com/jeffspahr/bourbontracker/pkg/nc/wake"
+	"github.com/jeffspahr/bourbontracker/pkg/boardhttp"
+	"github.com/jeffspahr/bourbontracker/pkg/nc"
 	"github.com/jeffspahr/bourbontracker/pkg/tracker"
 )
 
@@ -32,9 +32,19 @@ func main() {
 
 	fmt.Fprintf(os.Stderr, "Fetching NC ABC warehouse stock data...\n")
 
-	client := &http.Client{Timeout: 30 * time.Second}
+	state, statePath, err := tracker.LoadChecks(*outputFile)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if pause := state["warehouse"].Stop; pause.Active() {
+		log.Fatal(pause)
+	}
+	client := boardhttp.New()
 	resp, err := client.Get("https://abc2.nc.gov/StoresBoards/Stocks")
 	if err != nil {
+		if saveErr := state.SaveStop(statePath, "warehouse", err); saveErr != nil {
+			log.Printf("Failed to save warehouse stop: %v", saveErr)
+		}
 		log.Fatalf("Failed to fetch stock page: %v", err)
 	}
 	defer resp.Body.Close()
@@ -43,7 +53,11 @@ func main() {
 		log.Fatalf("Unexpected status code: %d", resp.StatusCode)
 	}
 
-	body, err := io.ReadAll(resp.Body)
+	const maxReport = 32 << 20
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxReport+1))
+	if len(body) > maxReport {
+		log.Fatal("Oversized warehouse report")
+	}
 	if err != nil {
 		log.Fatalf("Failed to read response: %v", err)
 	}
@@ -82,7 +96,7 @@ func main() {
 	}
 }
 
-func parseStockPage(html string) ([]wake.NCProduct, error) {
+func parseStockPage(html string) ([]nc.Product, error) {
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse HTML: %w", err)
@@ -104,7 +118,7 @@ func parseStockPage(html string) ([]wake.NCProduct, error) {
 		return nil, fmt.Errorf("expected one detailed stock table, found %d", table.Length())
 	}
 
-	var products []wake.NCProduct
+	var products []nc.Product
 	seen := make(map[string]bool)
 	width := table.Find("thead th").Length()
 	for i, row := range table.Find("tbody tr").EachIter() {
@@ -126,7 +140,7 @@ func parseStockPage(html string) ([]wake.NCProduct, error) {
 			return nil, fmt.Errorf("invalid availability in stock row %d", i+1)
 		}
 		seen[code] = true
-		products = append(products, wake.NCProduct{
+		products = append(products, nc.Product{
 			NCCode: code, BrandName: name, ListingType: listing,
 			Available: available, Size: cell(4), Supplier: cell(6),
 		})
@@ -138,8 +152,8 @@ func parseStockPage(html string) ([]wake.NCProduct, error) {
 	return products, nil
 }
 
-func filterProducts(products []wake.NCProduct) []wake.NCProduct {
-	filtered := make([]wake.NCProduct, 0)
+func filterProducts(products []nc.Product) []nc.Product {
+	filtered := make([]nc.Product, 0)
 
 	for _, p := range products {
 		// Filter by listing type if specified

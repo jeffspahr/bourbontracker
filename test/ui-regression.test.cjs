@@ -815,7 +815,7 @@ test('Rare bottles combines Wake releases with exact curated codes and preserves
     select.value = 'rare';
     app.run('filterByListing(); handleProductSearch()');
     assert.equal(app.run('listingInventory.length'), 6);
-    assert.equal(app.run('matchesWakeListing({"bt.state":"VA","bt.productId":"18023"})'), false);
+    assert.equal(app.run('matchesNCListing({"bt.state":"VA","bt.productId":"18023"})'), false);
     assert.equal(app.run('Object.hasOwn(allProducts, "NC:27130")'), false);
     assert.equal(String(app.getElement('total-items').textContent), '18');
     assert.ok(app.getElement('product-dropdown').querySelectorAll('small').some(el => el.textContent.includes('18023 · Listed')));
@@ -851,7 +851,7 @@ test('Wake discovery separates barrel selections, Listed gems and priced value p
     assert.equal(codes('value'), '17351,17922,22065');
     assert.equal(app.run('stores.length'), 1);
     assert.ok(app.run('storeDetails(stores[0])').querySelectorAll('small').some(el => el.textContent.includes('Pick at $50.00')));
-    assert.equal(app.run('matchesWakeListing({"bt.state":"VA","bt.productId":"17351","bt.priceCents":5000})'), false);
+    assert.equal(app.run('matchesNCListing({"bt.state":"VA","bt.productId":"17351","bt.priceCents":5000})'), false);
     app.run('resetFilters()');
     assert.equal(app.run('listingInventory.length'), items.length);
 });
@@ -901,4 +901,294 @@ test('shelf checks preserve observed confidence, isolate stores and support remo
     assert.match(second.getElement('shelf-error').textContent, /Could not save/);
     assert.equal(loaded.textContent, east.textContent);
     assert.equal(second.getElement('shelf-dialog').open, true);
+});
+
+function ncRow(board, code, store, extra = {}) {
+    return { ...inventoryItem('NC', code, store), 'bt.county': board, ...extra };
+}
+
+test('boards share PLUs and isolate store IDs, confidence, directions and links', async () => {
+    let loads = 0;
+    const rows = [
+        ncRow('Wake', '18366', '10'),
+        ncRow('Durham', '18366', '10', {
+            'bt.mixedUse': true, 'bt.quantity': 159, 'bt.storeAddress': '5608 Hwy 55, Durham, NC',
+            'bt.storeurl': 'https://www.durhamabc.com/stores/10'
+        }),
+        ncRow('Wake', '18366', '10', { 'bt.board': 'City', 'bt.storeurl': 'https://example.test/' }),
+        ncRow('New Hanover', '18366', '10', {
+            'bt.sourceDate': '2001-10-25', 'bt.mixedUse': true, 'bt.quantity': 12
+        }),
+        ncRow('New Hanover', '18366', '9', { 'bt.sourceDate': '2001-10-26', 'bt.quantity': 8 })
+    ];
+    const app = application(async () => { loads++; return response(rows); });
+    await app.run("selectedRegion = 'NC'; loadInventory()");
+    assert.equal(app.getElement('board-filter').hidden, false);
+    assert.deepEqual(app.getElement('board-select').children.map(o => o.value),
+        ['all', 'City', 'Durham', 'New Hanover', 'Wake']);
+    assert.equal(app.getElement('unique-products').textContent, '1');
+    assert.equal(app.getElement('stores-count').textContent, '5');
+    assert.equal(app.getElement('total-items').textContent, '6');
+    assert.equal(app.getElement('other-counts').textContent, '179');
+    assert.equal(app.run("allProducts['NC:18366'].other"), 179);
+    assert.equal(app.run('stores.length'), 5);
+    assert.ok(app.run('storeDetails(stores[0])').querySelector('.check-shelf'));
+    assert.equal(app.run('storeDetails(stores[2])').querySelector('.check-shelf'), null);
+    assert.equal(app.run('storeDetails(stores[2])').querySelector('a'), null);
+    const details = app.run('storeDetails(stores[1])');
+    assert.match(details.querySelector('.stock-note').textContent, /bars and restaurants/);
+    assert.equal(details.querySelector('.check-shelf'), null);
+    assert.equal(details.querySelector('.store-link').href, rows[1]['bt.storeurl']);
+    assert.equal(new URL(app.run('storeAddress(stores[1]).href')).searchParams.get('destination'), rows[1]['bt.storeAddress']);
+    app.run("toggleProduct('NC:18366')");
+    app.getElement('board-select').value = 'New Hanover';
+    app.run('filterByBoard()');
+    assert.equal(app.getElement('total-items').textContent, '0');
+    assert.equal(app.getElement('other-counts').textContent, '20');
+    assert.equal(app.getElement('unique-products').textContent, '1');
+    assert.equal(app.getElement('freshness-label').textContent, 'Latest record:');
+    assert.equal(app.getElement('last-updated').textContent, '2001-10-26');
+    app.getElement('board-select').value = 'Wake';
+    app.run('filterByBoard()');
+    assert.equal(app.getElement('total-items').textContent, '3');
+    assert.equal(app.getElement('verify-stat').hidden, true);
+    assert.equal(app.getElement('freshness-label').textContent, 'Last checked:');
+    app.run('resetFilters()');
+    assert.equal(app.run('selectedBoard'), 'all');
+    assert.equal(app.getElement('stores-count').textContent, '5');
+    assert.equal(loads, 1);
+});
+
+test('switching boards keeps a selected product even when there is no report', async () => {
+    const app = application(async () => response([
+        ncRow('Wake', '00026', '1'), ncRow('Durham', '18366', '1')
+    ]));
+    await app.run("selectedRegion = 'NC'; loadInventory()");
+    app.run("toggleProduct('NC:00026')");
+    app.getElement('board-select').value = 'Durham';
+    app.run('filterByBoard()');
+    assert.equal(app.run('selectedProducts.size'), 1);
+    assert.equal(app.run('stores.length'), 0);
+    assert.match(app.getElement('empty-message').textContent, /No report.*Durham/);
+    assert.equal(app.getElement('selected-products').children.length, 1);
+    app.getElement('board-select').value = 'Wake';
+    app.run('filterByBoard()');
+    assert.equal(app.run('stores.length'), 1);
+    assert.equal(app.run("stores[0].items[0]['bt.productId']"), '00026');
+    app.run('resetFilters()');
+    assert.equal(app.run('stores.length'), 2);
+});
+
+test('board records age after seven North Carolina calendar days, including DST', () => {
+    const app = application();
+    for (const [reported, now, stale] of [
+        ['2026-12-20', '2026-12-27T01:00:00Z', false],
+        ['2026-12-20', '2026-12-28T04:59:59Z', false],
+        ['2026-12-20', '2026-12-28T05:00:00Z', true],
+        ['2026-03-02', '2026-03-10T03:59:59Z', false],
+        ['2026-03-02', '2026-03-10T04:00:00Z', true]
+    ]) {
+        app.context.reported = reported;
+        app.context.now = now;
+        assert.equal(app.run("Date.now = () => Date.parse(now); needsConfirmation({'bt.sourceDate': reported})"), stale, now);
+    }
+});
+
+test('invalid optional board fields reject the snapshot and a Wake-only file hides the selector', async () => {
+    for (const extra of [{ 'bt.mixedUse': 'false' }, { 'bt.sourceDate': '2026-02-29' },
+        { 'bt.board': {} }, { 'bt.storeAddress': 123 }]) {
+        const app = application(async () => response([ncRow('Wake', '00026', '10', extra)]));
+        await app.run("selectedRegion = 'NC'; loadInventory()");
+        assert.equal(app.getElement('error').hidden, false);
+    }
+    const app = application(async () => response([ncRow('Wake', '00026', '10')]));
+    await app.run("selectedRegion = 'NC'; loadInventory()");
+    assert.equal(app.getElement('board-filter').hidden, true);
+    assert.equal(app.getElement('verify-stat').hidden, true);
+    assert.equal(app.getElement('total-items').textContent, '3');
+});
+
+test('coverage shows only the selected region’s sources, even without stock', async () => {
+    const app = application(async () => response([]));
+    for (const region of ['VA', 'all', 'NC', 'VA']) {
+        await app.run(`selectedRegion = '${region}'; loadInventory()`);
+        assert.equal(app.getElement('nc-coverage').hidden, region === 'VA');
+        assert.equal(app.getElement('va-coverage').hidden, region === 'NC');
+        assert.equal(app.getElement('product-search').placeholder, 'No products reported');
+        assert.match(app.getElement('coverage-title').textContent,
+            region === 'VA' ? /Virginia/ : region === 'NC' ? /NC/ : /Inventory/);
+    }
+});
+
+function durhamCheck(productId, status) {
+    return { productId, productName: `Bottle ${productId}`, status, observedAt: '2026-12-27T00:00:00Z' };
+}
+
+test('embedded Durham inventory supplements a successful Wake report without additional requests', async () => {
+    assert.equal(html.split('<script type="application/json" id="nc-board-stock">[]</script>').length, 2);
+    const calls = [];
+    let failNC = false;
+    const app = application(async url => {
+        calls.push(url);
+        if (url === 'inventory-va.json') return response([inventoryItem('VA', '00001')]);
+        if (failNC) throw new Error('NC unavailable');
+        return response([ncRow('Wake', '00001', '1')]);
+    });
+    app.getElement('durham-watch').textContent = JSON.stringify([
+        durhamCheck('00001', 'stocked'), durhamCheck('00002', 'out_of_stock')
+    ]);
+    app.getElement('nc-board-stock').textContent = JSON.stringify([
+        ncRow('Durham', '00001', '1', { 'bt.board': 'Durham', 'bt.quantity': 7 }),
+        ncRow('Durham', '00001', '10', { 'bt.mixedUse': true })
+    ]);
+    await app.run("selectedRegion = 'NC'; loadInventory()");
+    assert.deepEqual(app.getElement('board-select').children.map(o => o.value), ['all', 'Durham', 'Wake']);
+    assert.equal(app.getElement('total-items').textContent, '10');
+    assert.equal(app.getElement('other-counts').textContent, '3');
+    assert.equal(app.getElement('stores-count').textContent, '3');
+    app.getElement('board-select').value = 'Durham';
+    app.run('filterByBoard()');
+    assert.equal(app.getElement('total-items').textContent, '7');
+    assert.match(app.getElement('coverage-title').textContent, /2 watched · 1 reporting stock/);
+    assert.deepEqual(calls, ['inventory-nc.json']);
+    for (const [region, failed, count] of [['VA', false, 1], ['all', true, 1], ['NC', true, 0], ['all', false, 4], ['NC', false, 3]]) {
+        failNC = failed;
+        app.getElement('region-select').value = region;
+        await app.run('filterByRegion()');
+        assert.equal(app.run('allInventory.length'), count);
+        assert.equal(app.getElement('durham-coverage').hidden, failed || region === 'VA');
+    }
+    assert.equal(calls.length, 8);
+});
+
+test('a fetched Durham report supersedes every embedded store for that board', async () => {
+    const app = application(async () => response([ncRow('Wake', '00001', '1'), ncRow('Durham', '00001', '1')]));
+    app.getElement('durham-watch').textContent = JSON.stringify([durhamCheck('00001', 'stocked')]);
+    app.getElement('nc-board-stock').textContent = JSON.stringify([
+        ncRow('Durham', '00001', '1', { 'bt.quantity': 40 }), ncRow('Durham', '00001', '2')
+    ]);
+    await app.run("selectedRegion = 'NC'; loadInventory()");
+    assert.equal(app.run('allInventory.length'), 2);
+    assert.equal(app.getElement('total-items').textContent, '6');
+    assert.equal(app.getElement('durham-coverage').hidden, false);
+});
+
+test('invalid, duplicated or unmatched embedded rows leave Wake available by itself', async () => {
+    const row = ncRow('Durham', '00001', '1');
+    const watch = JSON.stringify([durhamCheck('00001', 'stocked')]);
+    const invalid = ['{', 'null', '[null]', ...[
+        [row, row], [row, { ...row, 'bt.storeId': '2', 'bt.quantity': 0 }],
+        [{ ...row, 'bt.mixedUse': 'true' }], [{ ...row, 'bt.state': 'VA' }],
+        [{ ...row, 'bt.county': 'Wake' }], [{ ...row, 'bt.county': 'Wake', 'bt.board': 'Durham' }],
+        [{ ...row, 'bt.board': 'New Hanover' }], [{ ...row, 'bt.productId': '00002' }]
+    ].map(rows => JSON.stringify(rows))];
+    const valid = JSON.stringify([row]);
+    for (const [data, summary] of [
+        ...invalid.map(data => [data, watch]), [valid, '[]'], [valid, '{'],
+        [valid, JSON.stringify([durhamCheck('00001', 'not_listed')])]
+    ]) {
+        const app = application(async () => response([ncRow('Wake', '00001', '1')]));
+        app.getElement('durham-watch').textContent = summary;
+        app.getElement('nc-board-stock').textContent = data;
+        await app.run("selectedRegion = 'NC'; loadInventory()");
+        assert.equal(app.getElement('error').hidden, true);
+        assert.equal(app.getElement('durham-coverage').hidden, true);
+        assert.equal(app.getElement('total-items').textContent, '3');
+        assert.deepEqual(app.getElement('board-select').children.map(o => o.value), ['all', 'Wake']);
+    }
+});
+
+test('Durham coverage counts checked products, keeps mixed quantities separate and displays check times locally', async () => {
+    assert.equal(html.split('<script type="application/json" id="durham-watch">[]</script>').length, 2);
+    const watch = Array.from({ length: 15 }, (_, i) => durhamCheck(String(i + 1).padStart(5, '0'),
+        i < 2 ? 'stocked' : i === 2 ? 'out_of_stock' : 'not_listed'));
+    watch[2].productName = '<b>Test & Co</b>';
+    watch[2].observedAt = '2026-12-24T00:00:00Z';
+    let loads = 0;
+    const app = application(async () => {
+        loads++;
+        return response([
+            ncRow('Wake', '00003', '1'),
+            ncRow('Durham', '00001', '1'), ncRow('Durham', '00001', '2'),
+            ncRow('Durham', '00002', '10', { 'bt.mixedUse': true })
+        ]);
+    });
+    app.getElement('durham-watch').textContent = JSON.stringify([...watch.slice(2), ...watch.slice(0, 2)]);
+    await app.run("Date.now = () => Date.parse('2026-12-27T01:00:00Z'); selectedRegion = 'NC'; loadInventory()");
+    const title = app.getElement('coverage-title');
+    assert.match(title.textContent, /Durham · 15 watched · 2 reporting stock/);
+    assert.equal(app.getElement('durham-coverage').hidden, false);
+    const products = app.getElement('durham-products');
+    assert.equal(products.childElementCount, 15);
+    assert.equal(products.children[2].querySelector('strong').textContent, '<b>Test & Co</b> · 00003');
+    assert.equal(products.children[2].querySelector('b'), null);
+    assert.deepEqual(products.querySelectorAll('span').slice(0, 4).map(el => el.textContent),
+        ['Stock reported', 'Stock reported', 'Zero stock reported', 'No listing found']);
+    const times = products.querySelectorAll('time');
+    const local = new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short' });
+    assert.equal(times[0].dateTime, watch[0].observedAt);
+    assert.equal(times[0].textContent, ' · Checked ' + local.format(Date.parse(watch[0].observedAt)));
+    assert.match(times[2].textContent, /over 2 days ago/);
+    app.getElement('board-select').value = 'Wake';
+    app.run('filterByBoard()');
+    assert.doesNotMatch(title.textContent, /Durham/);
+    app.getElement('board-select').value = 'Durham';
+    app.run('filterByBoard()');
+    assert.match(title.textContent, /15 watched · 2 reporting stock/);
+    assert.equal(app.getElement('total-items').textContent, '6');
+    assert.equal(app.getElement('other-counts').textContent, '3');
+    assert.equal(loads, 1);
+});
+
+test('a completed Durham check with no positive rows still offers the board and reports the last check', async () => {
+    const app = application(async () => response([]));
+    const watch = [durhamCheck('00001', 'not_listed'), durhamCheck('00002', 'out_of_stock')];
+    app.getElement('durham-watch').textContent = JSON.stringify(watch);
+    await app.run("selectedRegion = 'NC'; loadInventory()");
+    assert.equal(app.getElement('board-filter').hidden, false);
+    assert.deepEqual(app.getElement('board-select').children.map(o => o.value), ['all', 'Durham']);
+    app.getElement('board-select').value = 'Durham';
+    app.run('filterByBoard()');
+    assert.match(app.getElement('coverage-title').textContent, /2 watched · 0 reporting stock/);
+    assert.equal(app.getElement('stores-count').textContent, '0');
+    assert.notEqual(app.getElement('last-updated').textContent, 'Not available');
+});
+
+test('Durham scope clears when the NC report fails or the user leaves NC and returns on recovery', async () => {
+    let fail = false;
+    const app = application(async url => {
+        if (fail && url.includes('-nc.')) throw new Error('No NC report');
+        return response([]);
+    });
+    app.getElement('durham-watch').textContent = JSON.stringify([durhamCheck('00001', 'not_listed')]);
+    for (const [region, failed, visible] of [
+        ['NC', false, true], ['NC', true, false], ['all', true, false],
+        ['all', false, true], ['VA', false, false], ['NC', false, true]
+    ]) {
+        fail = failed;
+        await app.run(`selectedRegion = '${region}'; loadInventory()`);
+        assert.equal(app.getElement('durham-coverage').hidden, !visible);
+        assert.equal(app.getElement('durham-products').childElementCount, visible ? 1 : 0);
+        if (!visible) {
+            assert.doesNotMatch(app.getElement('coverage-title').textContent, /Durham/);
+            assert.equal(app.getElement('coverage-boards').textContent, '');
+        }
+    }
+});
+
+test('missing, invalid or mismatched watch metadata cannot replace NC stock or contradict its reported PLUs', async () => {
+    const check = durhamCheck('00001', 'stocked');
+    for (const value of ['', '[]', '{', 'null', '[null]', ...[
+        [check, check], [{ ...check, status: 'not_listed' }], [{ ...check, status: 'unknown' }],
+        [{ ...check, observedAt: 'invalid' }], [durhamCheck('00002', 'stocked')],
+        [durhamCheck('00002', 'not_listed')]
+    ].map(rows => JSON.stringify(rows))]) {
+        const app = application(async () => response([ncRow('Durham', '00001', '1')]));
+        app.getElement('durham-watch').textContent = value;
+        await app.run("selectedRegion = 'NC'; loadInventory()");
+        assert.equal(app.getElement('error').hidden, true);
+        assert.equal(app.getElement('durham-coverage').hidden, true);
+        assert.match(app.getElement('coverage-boards').textContent, /Durham covers a watchlist/);
+        assert.equal(app.getElement('total-items').textContent, '3');
+    }
 });

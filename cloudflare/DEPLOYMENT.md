@@ -4,11 +4,12 @@
 
 ## Choose a workflow
 
-By default, Pages serves the paired reports together with the web app. The [private stock publisher](#private-stock-publisher) can serve the same two paths independently of a frontend deployment. When that mode is active, use **Publish regional stock** to retry stock publication, and **Deploy to Cloudflare Pages** for frontend updates.
+By default, Pages serves the paired reports together with the web app. The [private stock publisher](#private-stock-publisher) can serve the same two paths independently of a frontend deployment. The small Durham board snapshot and watchlist ship together in the HTML in either mode. When R2 is active, use **Publish regional stock** to retry stock publication, and **Deploy to Cloudflare Pages** for frontend updates.
 
 | Goal | Action on `main` | What happens |
 | --- | --- | --- |
 | Update stock and the NC catalog | Run [Refresh Inventory](../.github/workflows/inventory-refresh.yml) or wait for its six-hour schedule | Checks stores and triggers a deployment on success |
+| Refresh Durham only | With `NC_BOARDS=wake,durham`, run **Refresh Inventory** with `durham_only` checked | Reuses the last published Wake and Virginia results with original timestamps |
 | Republish the latest successful inventory | Run [Deploy to Cloudflare Pages](../.github/workflows/deploy-cloudflare.yml) | Publishes the current frontend with the latest successful snapshot. No store queries |
 | Ship a frontend change | Merge a change to `index.html`, `favicon.svg`, `logo*.svg`, `social-preview.svg`, the staging script or the deploy workflow | Starts the same deployment automatically |
 
@@ -16,11 +17,11 @@ For a manual run, open **Actions**, select the workflow, choose **Run workflow**
 
 ## How a release is assembled
 
-1. **Refresh Inventory** downloads the previous successful `main` snapshot. It combines known NC codes with the [state warehouse report](https://abc2.nc.gov/StoresBoards/Stocks) before checking Wake stores. A missing warehouse listing can still have local stock. An unavailable or incomplete report produces a warning and the tracker continues with known codes.
-2. The tracker writes `inventory-va.json` and `inventory-nc.json`. See [catalog handling](../ARCHITECTURE.md#deployment-pipeline).
-3. The refresh saves both regional files and `nc-catalog.json` in one `inventory-<run number>` artifact for 90 days on new uploads, subject to the repository retention limit. Signed-in users with repository read access can [download artifacts](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts) independently of Cloudflare Access. Include only public store data in these files.
+1. **Refresh Inventory** restores access restrictions and the most recent completed NC scan from `inventory-checks`. If there is no previous NC scan in that cache it uses the last successful `main` snapshot. It combines known NC codes with the [state warehouse report](https://abc2.nc.gov/StoresBoards/Stocks) before checking the [selected NC boards](../docs/nc-boards.md). A missing warehouse listing can still have local stock. An unavailable or incomplete report produces a warning and the tracker continues with known codes.
+2. NC runs first. The Durham step retains its last complete scan and rolling history separately. A failed Durham scan on a scheduled run leaves its original observations in place and allows Wake to continue. A Virginia failure still saves the completed NC stock and catalog in `inventory-checks`. An NC failure retains the previous NC cache. Both paths preserve access restrictions and keep incomplete stock out of deployment. See [catalog handling](../ARCHITECTURE.md#deployment-pipeline).
+3. The refresh saves both regional files, `nc-catalog.json` and any current `durham-watch.json` and `inventory-durham.json` in one `inventory-<run number>` artifact for 90 days on new uploads, subject to the repository retention limit. Signed-in users with repository read access can [download artifacts](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts) independently of Cloudflare Access. Include only public store data in these files.
 4. **Deploy to Cloudflare Pages** serializes production deployments. After entering the queue, it checks out current `main` and downloads the latest successful `main` snapshot. A refresh-triggered deployment requires a snapshot at least as new as its triggering run.
-5. [The staging script](../scripts/stage-inventory.sh) validates both regional arrays and creates `deploy/`. The workflow adds the HTML with its browser Maps key, favicon, logos and social preview. Wrangler uploads only `deploy/`. Keep the repository root, NC catalog, local `config.js` and other working files out of the upload.
+5. [The staging script](../scripts/stage-inventory.sh) validates both regional arrays and creates `deploy/`. The workflow embeds matching Durham stock and product observations when available and adds the HTML with its browser Maps key, favicon, logos and social preview. Wrangler uploads only `deploy/`. Keep the repository root, NC catalog, local `config.js` and other working files out of the upload.
 
 ## Private stock publisher
 
@@ -35,7 +36,7 @@ The publishing job requests a short-lived [GitHub OIDC identity](https://docs.gi
 1. Provision a private R2 bucket and the authenticated stock service. Keep public bucket access off. The service must require the existing Cloudflare Access login for web reports.
 2. Set the Actions repository **variable** `CASK_WATCH_STOCK_ORIGIN` to `https://cask-watch-stock.spahrj.workers.dev`. This enables the publisher in parallel with the existing Pages deployment. Run **Publish regional stock** on `main` and verify that the accepted run matches the latest successful refresh.
 3. After seeding both reports, route `/inventory-nc.json` and `/inventory-va.json` on the existing Cask Watch hostname to the protected Worker. In a signed-in browser, verify that the same `X-Inventory-Run` is returned on both reports, the map loads, and conditional requests with the matching ETag return 304. Verify that a signed-out browser still reaches Access.
-4. Only then set `CASK_WATCH_R2_WEB` to `true` and run **Deploy to Cloudflare Pages**. The web app keeps its two existing URLs. Future inventory refreshes update R2 without redeploying the frontend. Both regional files stay out of Pages assets, which have a [25 MiB per-file limit](https://developers.cloudflare.com/pages/platform/limits/).
+4. Only then set `CASK_WATCH_R2_WEB` to `true` and run **Deploy to Cloudflare Pages**. The web app keeps its two existing URLs. Future refreshes publish the Wake and Virginia reports to R2. With `NC_BOARDS=wake,durham`, a successful refresh also redeploys the frontend with the current Durham snapshot. Set `NC_BOARDS=wake` for a full refresh to remove Durham, then clear that variable to resume R2-only refreshes. Both regional files stay out of Pages assets, which have a [25 MiB per-file limit](https://developers.cloudflare.com/pages/platform/limits/).
 
 ### Roll back
 
@@ -56,9 +57,11 @@ Run the catalog and staging checks from the repository root with Bash and jq. Th
 ```bash
 bash test/prepare-inventory.sh
 bash test/stage-inventory.sh
+bash test/refresh-nc.sh
 ```
 
 - **Stale stock** — Compare the refresh run number with the deploy log's `Using inventory from snapshots/inventory-…` line. Review warehouse warnings and store lookup failures in the refresh logs. A manual frontend deployment reuses existing stock.
+- **Missing refresh cache** — The first run or a verified migration from the previous combined tracker can initialize empty state. Later cache loss stops collection. Restore the last verified access state and check for newer denials before resuming. After a cancelled run or an upload error, check that the latest `inventory-checks` artifact contains any new restrictions. Cleanup is best effort if the runner is terminated.
 - **Staging failed** — Check for exactly one snapshot with both regional files. An empty array is a valid sold-out region. Missing files, invalid rows or an older snapshot stop publication. Fix the upstream failure before rerunning the appropriate workflow.
 - **Sign-in or loading failed** — In a signed-out window, check that `/`, `/inventory-va.json` and `/inventory-nc.json` reach Access. After signing in, verify both files return JSON arrays and select each region on the map. If only the map fails, check the Maps key restrictions and use the store list.
 - **Bad production deployment** — [Roll back to a known good production deployment](https://developers.cloudflare.com/pages/configuration/rollbacks/) in Pages. Correct the source or refresh failure before the next automatic deployment supersedes the rollback.
