@@ -927,6 +927,7 @@
     <details id="inventory-coverage">
         <summary><span id="verify-hint" hidden>Why verify? · </span><span id="coverage-title">Inventory coverage</span></summary>
         <div id="va-coverage" hidden>
+            <p>Automatic Virginia updates are paused. Check the last report date and call the store before traveling.</p>
             <p>Virginia ABC hides counts for limited releases. A bottle missing here may still be on a store shelf.</p>
             <nav aria-label="Virginia ABC releases">
                 <a href="https://www.abc.virginia.gov/products/limited-availability" target="_blank" rel="noopener noreferrer">Virginia release list ↗</a>
@@ -987,6 +988,7 @@
         <span id="partial-message"></span>
         <button class="filter-btn filter-btn-clear" onclick="loadInventory()">Retry</button>
     </div>
+    <div id="va-stock-notice" class="notice" role="status" hidden></div>
     <div id="map-notice" class="notice" role="status" hidden>
         <span>Map unavailable. You can still browse stores below.</span>
         <button class="filter-btn filter-btn-clear" onclick="window.location.reload()">Reload map</button>
@@ -2506,26 +2508,42 @@
 
         function updateFreshness() {
             // Freshness describes the loaded data even when the current filters match nothing.
+            const now = Date.now();
+            const local = new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short' });
             let latestRecord = '';
             let latestTimestamp = -Infinity;
+            let hasVirginia = false;
+            let latestVirginia = -Infinity;
             if (selectedBoard === 'Durham' || selectedBoard === 'all') {
                 for (const check of durhamWatch) latestTimestamp = Math.max(latestTimestamp, Date.parse(check.observedAt));
             }
             for (const item of boardInventory()) {
+                const virginia = item['bt.state'] === 'VA';
+                if (virginia) hasVirginia = true;
                 const record = item['bt.sourceDate'];
                 if (record) {
                     // An offline import time says nothing about when stock was checked.
                     if (record > latestRecord) latestRecord = record;
                     continue;
                 }
-                const timestamp = new Date(item['@timestamp']).getTime();
-                if (Number.isFinite(timestamp)) latestTimestamp = Math.max(latestTimestamp, timestamp);
+                const timestamp = Date.parse(item['@timestamp']);
+                if (!Number.isFinite(timestamp) || timestamp > now) continue;
+                latestTimestamp = Math.max(latestTimestamp, timestamp);
+                if (virginia) latestVirginia = Math.max(latestVirginia, timestamp);
             }
             const checked = Number.isFinite(latestTimestamp);
-            document.getElementById('freshness-label').textContent = !checked && latestRecord ? 'Latest record:' : 'Last checked:';
+            document.getElementById('freshness-label').textContent = !checked && latestRecord ? 'Latest record:'
+                : selectedRegion === 'all' ? 'Latest check:' : 'Last checked:';
             document.getElementById('last-updated').textContent = checked
-                ? new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short' }).format(latestTimestamp)
+                ? local.format(latestTimestamp)
                 : latestRecord || 'Not available';
+
+            // A newer NC scan must never make the retained Virginia report look current.
+            const note = document.getElementById('va-stock-notice');
+            note.hidden = !hasVirginia || now - latestVirginia < 12 * 60 * 60 * 1000;
+            note.textContent = note.hidden ? '' : Number.isFinite(latestVirginia)
+                ? `Virginia stock was last checked ${local.format(latestVirginia)}. Call before visiting.`
+                : 'Virginia check time unavailable. Call before visiting.';
         }
 
         function showError(message) {
