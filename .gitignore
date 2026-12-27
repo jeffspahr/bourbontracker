@@ -23,6 +23,7 @@ inventory.json
 /inventory-nc.json
 inventory-checks.state
 durham-history.jsonl
+high-point-history.jsonl
 /inventory-durham.json
 /durham-watch.json
 /refresh-cache/

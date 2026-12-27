@@ -8,6 +8,7 @@ Cask Watch combines local board results under North Carolina. The production Wak
 | --- | --- | --- |
 | [Wake](https://wakeabc.com/search-our-inventory/) | Search by five-digit NC code, store address, quantity and bottle price | Existing catalog tracker. Shelf history and confidence apply only to Wake. |
 | [Durham](https://www.durhamabc.com/products/18366) | Per-code pages with a PLU, store table, board totals and prices | Opt-in live watchlist. Store IDs and addresses must agree with the [store directory](https://www.durhamabc.com/stores). [Drops](https://www.durhamabc.com/drops) are events, separate from stock. |
+| [High Point](https://highpointabc.com/pages/view-inventory) | Per-code counts for seven stores, sizes and prices | [Local observations](#high-point-stock-reports) only. The report does not distinguish customer channels. |
 | [New Hanover](https://nh.abcgo.app/) | Product totals and nine [store locations](https://www.newhanovercountyabc.com/locations-hours/). Sample records were dated October 25. | A pilot returned HTTP 403. Live checks stopped. Local imports only. The board also takes [monthly store counts](inventory-access.md#new-hanover). |
 | [Mecklenburg](https://www.meckabc.com/) | Public product search. Its [search code](https://www.meckabc.com/_assets_/js/scripts.js) uses a provider whose [crawler rules](https://cms.revize.com/robots.txt) disallow automated requests. | Manual search. Look for an independent export. |
 | [Greensboro](https://www.greensboroabc.com/) | The [shop FAQ](https://shop.greensboroabc.com/faq) limits online availability of allocated products. The [shop terms](https://shop.greensboroabc.com/terms-of-service) require consent for redistribution. | Manual lookup only. |
@@ -59,6 +60,37 @@ For local collection use `-nc-history-dir` with an existing directory and reuse 
 ```sh
 jq -c 'select(.productId == "20611") | {observedAt, status, stores}' durham-history.jsonl
 ```
+
+## High Point stock reports
+
+The board links to a [stock report](https://highpointabc.com/pages/view-inventory) with seven store columns. The report describes hourly updates. It does not show when each product was last counted or whether the quantities include reservations. Microsoft lists [data export from published visuals](https://learn.microsoft.com/en-us/power-bi/collaborate-share/service-publish-to-web#considerations-and-limitations) as unsupported. The importer uses manually recorded rows and has no network client or scheduled job.
+
+Create a UTF-8 CSV with this header. Record the time you read the row with its time zone, keep the five digits in the NC code, use three decimal places for liters and copy each observed whole-bottle count, including explicit zeros. Omit rows you did not see in full. An absent search result cannot establish zero stock.
+
+```csv
+observed_at,NC Code,Description,Bottle Size (L),Retail Price,Wendover Ave,Fairfield Rd,Parris Ave,Gate City Blvd,English Rd,Skeet Club Rd,Brookridge Lane
+```
+
+Keep the original CSVs together and pass all captures to each run. Use a consistent catalog file to reproduce the matching decisions. Run one import at a time per output directory.
+
+```sh
+mkdir -p ./review
+go run ./cmd/highpoint-import -nc-products nc-products.json -out-dir ./review ./captures/*.csv
+```
+
+`review/high-point-history.jsonl` uses the NC observation format with the source URL, `salesChannel: "unspecified"` and a catalog match flag. The output stays outside the retail map, publisher and scheduled checks. A code missing from the catalog remains visible with `catalogMatched: false` and no listing category. Check those rows independently. The importer rejects incomplete counts and duplicate observations of a code at the same instant. It also rejects a name or size that conflicts with the catalog or an earlier row, even when the catalog has no entry. Existing history must remain an exact prefix of the rebuilt file. To review corrections, rebuild in a new directory.
+
+The [Commission list](https://abc2.nc.gov/StoresBoards/BoardList) identifies the board as 123. The [directory](https://abc2.nc.gov/Districts/Board/100) and [store numbers](https://booking.page/en/company/page/highpointabcboard) give this crosswalk. The number in the directory URL is a separate identifier.
+
+| Report column | Store | Street address | City |
+| --- | --- | --- | --- |
+| Wendover Ave | 1 | 4835 W. Wendover Ave, Suite 147 | Jamestown |
+| Fairfield Rd | 2 | 201 W. Fairfield Rd | High Point |
+| Parris Ave | 3 | 242 E. Parris Ave | High Point |
+| Gate City Blvd | 5 | 6023-A West Gate City Blvd | Greensboro |
+| English Rd | 6 | 2806 English Rd | High Point |
+| Skeet Club Rd | 7 | 1583 Skeet Club Rd | High Point |
+| Brookridge Lane | 8 | 3318 Brookridge Lane | High Point |
 
 ## New Hanover imports
 
