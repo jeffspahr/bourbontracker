@@ -2,7 +2,6 @@ package wake
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -10,221 +9,44 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
 	"github.com/PuerkitoBio/goquery"
+	"github.com/jeffspahr/bourbontracker/pkg/boardhttp"
+	"github.com/jeffspahr/bourbontracker/pkg/nc"
 	"github.com/jeffspahr/bourbontracker/pkg/tracker"
 )
 
-// NCProduct represents a product from NC ABC warehouse
-type NCProduct struct {
-	NCCode      string `json:"nc_code"`
-	BrandName   string `json:"brand_name"`
-	ListingType string `json:"listing_type"`
-	Size        string `json:"size"`
-	Available   int    `json:"total_available"`
-	Supplier    string `json:"supplier,omitempty"`
+// NCProduct and ReadCatalog remain available to existing Wake callers.
+type NCProduct = nc.Product
+
+func ReadCatalog(path string) (map[string]NCProduct, error) {
+	return nc.ReadCatalog(path)
 }
 
-// Tracker implements the tracker.Tracker interface for Wake County, NC ABC
+// Tracker implements store lookups for Wake County. The shared NC transport
+// handles pacing, access denials and cooldowns across all clients.
 type Tracker struct {
-	config          tracker.Config
-	products        map[string]NCProduct // map of NC code to product info
-	productsToTrack map[string]bool      // specific products to track (nil = track all)
-	client          *http.Client
+	*nc.Watch
+	client *http.Client
 }
 
-// ReadCatalog indexes tracked products, including codes with no current stock.
-func ReadCatalog(productsFile string) (map[string]NCProduct, error) {
-	data, err := os.ReadFile(productsFile)
-	if err != nil {
-		return nil, fmt.Errorf("failed to open products file: %w", err)
-	}
-
-	var productList []NCProduct
-	if err := json.Unmarshal(data, &productList); err != nil {
-		return nil, fmt.Errorf("failed to parse products file: %w", err)
-	}
-
-	// Create map for quick lookup
-	products := make(map[string]NCProduct)
-	for _, p := range productList {
-		if _, duplicate := products[p.NCCode]; duplicate || strings.TrimSpace(p.NCCode) == "" {
-			return nil, fmt.Errorf("missing or duplicate NC code %q", p.NCCode)
-		}
-		products[p.NCCode] = p
-	}
-
-	if len(products) == 0 {
-		return nil, fmt.Errorf("empty NC product catalog")
-	}
-	return products, nil
-}
-
-// New creates a new Wake County ABC tracker.
 func New(productsFile string) (*Tracker, error) {
 	products, err := ReadCatalog(productsFile)
 	if err != nil {
 		return nil, err
 	}
-
-	client := &http.Client{
-		Timeout: 30 * time.Second,
-	}
-
-	return &Tracker{
-		config:          tracker.DefaultConfig(),
-		products:        products,
-		productsToTrack: nil, // nil means track all products
-		client:          client,
-	}, nil
+	return newTracker(products, boardhttp.New()), nil
 }
 
-// SetProductsToTrack sets specific products to track (by NC Code)
-// Calling this with nil or an empty slice selects no products. A new tracker
-// searches all products until a selection is explicitly set.
-func (t *Tracker) SetProductsToTrack(ncCodes []string) {
-	t.productsToTrack = make(map[string]bool)
-	for _, code := range ncCodes {
-		t.productsToTrack[code] = true
-	}
-}
-
-// Name returns the tracker name
-func (t *Tracker) Name() string {
-	return "NC Wake County ABC"
-}
-
-// ProductCodes returns the list of product codes
-func (t *Tracker) ProductCodes() []string {
-	codes := make([]string, 0, len(t.products))
-	for code := range t.products {
-		codes = append(codes, code)
-	}
-	return codes
-}
-
-// ListingType returns the current catalog listing for an NC code.
-func (t *Tracker) ListingType(code string) string {
-	return t.products[code].ListingType
-}
-
-// StoreCount returns the number of known Wake County stores.
-func (t *Tracker) StoreCount() int {
-	return len(storeCoordinates)
-}
-
-// Track queries Wake County inventory and returns items.
-func (t *Tracker) Track() ([]tracker.InventoryItem, error) {
-	return t.TrackContext(context.Background())
-}
-
-// TrackContext cancels outstanding searches as soon as a complete snapshot is impossible.
-func (t *Tracker) TrackContext(ctx context.Context) ([]tracker.InventoryItem, error) {
-	for code := range t.productsToTrack {
-		if _, ok := t.products[code]; !ok {
-			return nil, fmt.Errorf("unknown selected product %q", code)
-		}
-	}
-	codes := make(chan string, len(t.products))
-	for code := range t.products {
-		if t.productsToTrack == nil || t.productsToTrack[code] {
-			codes <- code
-		}
-	}
-	close(codes)
-	count := len(codes)
-	if count == 0 {
-		log.Print("No products need updating (all data is fresh)")
-		return []tracker.InventoryItem{}, nil
-	}
-
-	log.Printf("Searching %d/%d products", count, len(t.products))
-	ctx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	var pause requestPause
-	var workers sync.WaitGroup
-	var mu sync.Mutex
-	var inventory []tracker.InventoryItem
-	const maxConcurrent = 3
-	for range min(maxConcurrent, count) {
-		workers.Go(func() {
-			for code := range codes {
-				items, err := t.searchProduct(ctx, &pause, code)
-				if err != nil {
-					cancel(fmt.Errorf("incomplete refresh: product %s: %w", code, err))
-					return
-				}
-				if len(items) > 0 {
-					log.Printf("Found %d items for %s (%s)", len(items), code, t.products[code].BrandName)
-					mu.Lock()
-					inventory = append(inventory, items...)
-					mu.Unlock()
-				}
-			}
-		})
-	}
-	workers.Wait()
-	if err := context.Cause(ctx); err != nil {
-		return nil, err
-	}
-	return inventory, nil
-}
-
-// A rate limit applies to the whole scan. Workers recheck after waking because
-// another response might have extended the pause while they were waiting.
-type requestPause struct {
-	mu    sync.Mutex
-	until time.Time
-}
-
-func (p *requestPause) extend(delay time.Duration) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if until := time.Now().Add(delay); until.After(p.until) {
-		p.until = until
-	}
-}
-
-func (p *requestPause) wait(ctx context.Context, delay time.Duration) error {
-	next := time.Now().Add(delay)
-	for {
-		p.mu.Lock()
-		if p.until.After(next) {
-			next = p.until
-		}
-		p.mu.Unlock()
-		if deadline, ok := ctx.Deadline(); ok && !next.Before(deadline) {
-			return fmt.Errorf("retry delay exceeds lookup deadline")
-		}
-		wait := time.Until(next)
-		if wait <= 0 {
-			return ctx.Err()
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(wait):
-		}
-	}
-}
-
-func retryAfter(header string) time.Duration {
-	header = strings.TrimSpace(header)
-	// ParseUint saturates at the 32-bit limit, well beyond the lookup deadline.
-	if seconds, err := strconv.ParseUint(header, 10, 32); err == nil || errors.Is(err, strconv.ErrRange) {
-		return time.Duration(seconds) * time.Second
-	}
-	if date, err := http.ParseTime(header); err == nil {
-		return time.Until(date)
-	}
-	return 0
+func newTracker(products map[string]NCProduct, client *http.Client) *Tracker {
+	t := &Tracker{client: client}
+	t.Watch = nc.NewWatch("NC Wake County ABC", products, len(storeCoordinates), 0, t.searchProduct)
+	return t
 }
 
 func transientNetworkError(err error) bool {
@@ -236,26 +58,26 @@ func transientNetworkError(err error) bool {
 
 // This POST only reads stock. Rebuild the form for each attempt and never retry
 // a 200 response whose HTML fails the inventory checks.
-func (t *Tracker) searchProduct(ctx context.Context, pause *requestPause, code string) ([]tracker.InventoryItem, error) {
+func (t *Tracker) searchProduct(ctx context.Context, product nc.Product) ([]tracker.InventoryItem, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 
 	const maxAttempts = 3
-	delay := time.Second
+	const maxBody = 2 << 20
+	delay := 2 * time.Second
 	for attempt := 1; ; attempt++ {
-		if err := pause.wait(ctx, delay); err != nil {
-			return nil, err
-		}
-		resp, err := t.requestProduct(ctx, code)
+		resp, err := t.requestProduct(ctx, product.NCCode)
 		if err == nil && resp.StatusCode == http.StatusOK {
 			var body []byte
-			body, err = io.ReadAll(resp.Body)
+			body, err = io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 			resp.Body.Close()
+			if len(body) > maxBody {
+				return nil, fmt.Errorf("oversized inventory page")
+			}
 			if err == nil {
-				return t.parseSearchResults(code, t.products[code], string(body))
+				return t.parseSearchResults(product.NCCode, product, string(body))
 			}
 		}
-		delay *= 2
 		if err != nil {
 			if ctx.Err() != nil || !transientNetworkError(err) {
 				return nil, err
@@ -264,12 +86,9 @@ func (t *Tracker) searchProduct(ctx context.Context, pause *requestPause, code s
 			resp.Body.Close()
 			err = fmt.Errorf("unexpected status code: %d", resp.StatusCode)
 			switch resp.StatusCode {
-			case http.StatusRequestTimeout, http.StatusTooManyRequests, http.StatusInternalServerError,
+			case http.StatusRequestTimeout, http.StatusInternalServerError,
 				http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
-				serverDelay := retryAfter(resp.Header.Get("Retry-After"))
-				if resp.StatusCode == http.StatusTooManyRequests || serverDelay > 0 {
-					pause.extend(max(delay, serverDelay))
-				}
+				// Retry-After and 429 already stop the host in boardhttp.
 			default:
 				return nil, err
 			}
@@ -277,7 +96,13 @@ func (t *Tracker) searchProduct(ctx context.Context, pause *requestPause, code s
 		if attempt >= maxAttempts {
 			return nil, fmt.Errorf("failed after %d attempts: %w", attempt, err)
 		}
-		log.Printf("Retrying Wake product %s after attempt %d: %v", code, attempt, err)
+		log.Printf("Retrying Wake product %s after attempt %d: %v", product.NCCode, attempt, err)
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(delay):
+		}
+		delay *= 2
 	}
 }
 
@@ -289,7 +114,6 @@ func (t *Tracker) requestProduct(ctx context.Context, code string) (*http.Respon
 	}
 
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36")
 	req.Header.Set("Referer", "https://wakeabc.com/search-our-inventory/")
 	return t.client.Do(req)
 }
@@ -413,6 +237,11 @@ func (t *Tracker) parseSearchResults(ncCode string, product NCProduct, html stri
 					State:       "NC",
 					County:      "Wake",
 					ListingType: product.ListingType, // Add listing type
+				}
+				// Wake County MAR address 5578959 and parcel 171384 confirm
+				// ZIP 27591. Keep the reported ID stable for local shelf checks.
+				if address == "1455 Upward Drive Wendell, NC 27571" {
+					item.StoreAddress = "1455 Upward Drive, Wendell, NC 27591"
 				}
 				items = append(items, item)
 			}

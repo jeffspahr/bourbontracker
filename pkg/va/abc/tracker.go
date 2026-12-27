@@ -12,12 +12,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jeffspahr/bourbontracker/pkg/boardhttp"
 	"github.com/jeffspahr/bourbontracker/pkg/tracker"
 )
 
 // Tracker implements the tracker.Tracker interface for Virginia ABC
 type Tracker struct {
 	config   tracker.Config
+	client   *http.Client
 	stores   []string
 	products map[string]string
 	waitTime int
@@ -48,8 +50,10 @@ type payloadIn struct {
 func New(storesFile, productsFile string) (*Tracker, error) {
 	t := &Tracker{
 		config:   tracker.DefaultConfig(),
+		client:   boardhttp.New(),
 		waitTime: 1,
 	}
+	t.client.Timeout = t.config.Timeout
 
 	// Load stores
 	if err := t.loadStores(storesFile); err != nil {
@@ -136,14 +140,19 @@ func (t *Tracker) StoreCount() int {
 	return len(t.stores)
 }
 
-// Track queries all stores and returns inventory items
+// Track queries all stores and returns inventory items.
+//
+// NOTE: Sequential requests are intentional. The VA ABC API does not support bulk queries:
+// - Multiple storeNumbers in one request returns HTTP 400
+// - No product-based or statewide inventory endpoints exist
+// - Parallel goroutines were tested but triggered aggressive rate limiting (429/503)
+// See CLAUDE.md for full research details (January 2026).
 func (t *Tracker) Track() ([]tracker.InventoryItem, error) {
 	var inventory []tracker.InventoryItem
 	refreshedStores := 0
 
 	attempts := 0
 	productListString := strings.Join(t.ProductCodes(), ",")
-	client := &http.Client{Timeout: t.config.Timeout}
 	for h := 0; h < len(t.stores); h++ {
 		// Sleep before each request except the first
 		if h > 0 {
@@ -157,7 +166,6 @@ func (t *Tracker) Track() ([]tracker.InventoryItem, error) {
 
 		req.Header.Add("Content-type", "application/json")
 		req.Header.Add("Accept", "application/json")
-		req.Header.Add("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
 		req.Header.Add("Referer", "https://www.abc.virginia.gov/")
 
 		q := req.URL.Query()
@@ -165,15 +173,19 @@ func (t *Tracker) Track() ([]tracker.InventoryItem, error) {
 		q.Add("productCodes", productListString)
 		req.URL.RawQuery = q.Encode()
 
-		resp, err := client.Do(req)
+		resp, err := t.client.Do(req)
 		if err != nil {
 			return nil, err
 		}
 
-		body, err := io.ReadAll(resp.Body)
+		const maxResponse = 2 << 20
+		body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
 		resp.Body.Close()
 		if err != nil {
 			return nil, err
+		}
+		if len(body) > maxResponse {
+			return nil, fmt.Errorf("oversized response for store %s", t.stores[h])
 		}
 
 		// Handle non-200 responses
@@ -185,6 +197,13 @@ func (t *Tracker) Track() ([]tracker.InventoryItem, error) {
 				attempts = 0
 				fmt.Fprintf(os.Stderr, "VA ABC confirms store %s does not exist; excluding it from this refresh\n", t.stores[h])
 				continue
+			}
+			// boardhttp stops the entire run for denials, 429 and Retry-After.
+			switch resp.StatusCode {
+			case http.StatusRequestTimeout, http.StatusInternalServerError,
+				http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+			default:
+				return nil, fmt.Errorf("incomplete refresh: store %s returned HTTP %d", t.stores[h], resp.StatusCode)
 			}
 			attempts++
 			fmt.Fprintf(os.Stderr, "Got HTTP %d for store %s (retry %d, backoff %ds)\n",

@@ -16,7 +16,7 @@ type stubTransport func(*http.Request) (*http.Response, error)
 func (f stubTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestExhaustedStoreRetriesRejectPartialInventory(t *testing.T) {
-	for _, status := range []int{400, 429, 503} {
+	for _, status := range []int{400, 401, 403, 429, 503} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			calls := map[string]int{}
 			stubHTTP(t, func(r *http.Request) (*http.Response, error) {
@@ -29,7 +29,11 @@ func TestExhaustedStoreRetriesRejectPartialInventory(t *testing.T) {
 			})
 			tr := testTracker([]string{"1", "2", "3"})
 			items, err := tr.Track()
-			if err == nil || items != nil || calls["2"] != 5 || calls["3"] != 0 {
+			want := 1
+			if status == http.StatusServiceUnavailable {
+				want = 5
+			}
+			if err == nil || items != nil || calls["2"] != want || calls["3"] != 0 {
 				t.Fatalf("incomplete inventory accepted: items=%v err=%v calls=%v", items, err, calls)
 			}
 		})
@@ -173,7 +177,7 @@ func stubHTTP(t *testing.T, f stubTransport) {
 
 func testTracker(stores []string) *Tracker {
 	// Zero delay/backoff makes the real retry loop fast in offline tests.
-	return &Tracker{config: tracker.Config{MaxRetries: 5}, stores: stores, products: map[string]string{"P": "Fixture"}}
+	return &Tracker{config: tracker.Config{MaxRetries: 5}, client: &http.Client{}, stores: stores, products: map[string]string{"P": "Fixture"}}
 }
 
 func response(status int, body string) *http.Response {
