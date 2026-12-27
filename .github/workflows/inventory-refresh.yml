@@ -8,7 +8,7 @@ on:
         type: boolean
         default: false
   schedule:
-    - cron: '0 */6 * * *' # Every 6 hours
+    - cron: '17 */6 * * *' # Every 6 hours, off the top of the hour
 
 # Keep the catalog and stock cache in sequence across scheduled and manual runs.
 concurrency:
