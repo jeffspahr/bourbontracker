@@ -1,42 +1,44 @@
-// Keep both the native client's Wake-only report and the stock API unchanged.
-// Pages serves the small Durham snapshot and its coverage together in both modes.
 const { readFileSync, writeFileSync } = require('node:fs');
 const { dirname, join } = require('node:path');
-const [, , htmlPath, watchPath] = process.argv;
-const watch = JSON.parse(readFileSync(watchPath, 'utf8'));
-const stock = JSON.parse(readFileSync(join(dirname(watchPath), 'inventory-durham.json'), 'utf8'));
-if (!Array.isArray(watch) || watch.length < 1 || watch.length > 24 ||
-    new Set(watch.map(row => row.productId)).size !== watch.length || !Array.isArray(stock)) {
-    throw new Error('Invalid Durham snapshot');
-}
-const checked = new Map();
-const data = watch.map(({ productId, productName, observedAt, status }) => {
-    if (typeof productId !== 'string' || !/^\d{5}$/.test(productId) ||
-        typeof productName !== 'string' || !productName.trim() ||
-        typeof observedAt !== 'string' || !Number.isFinite(Date.parse(observedAt)) ||
-        !['stocked', 'out_of_stock', 'not_listed'].includes(status)) {
-        throw new Error('Invalid Durham observation');
+
+// Pages and the optional stock report must agree on coverage and positive counts.
+function readDurham(watchPath) {
+    const watch = JSON.parse(readFileSync(watchPath, 'utf8'));
+    const stock = JSON.parse(readFileSync(join(dirname(watchPath), 'inventory-durham.json'), 'utf8'));
+    if (!Array.isArray(watch) || watch.length < 1 || watch.length > 24 ||
+        new Set(watch.map(row => row.productId)).size !== watch.length || !Array.isArray(stock)) {
+        throw new Error('Invalid Durham snapshot');
     }
-    if (status === 'stocked') checked.set(productId, observedAt);
-    return { productId, productName, observedAt, status };
-});
-const stores = new Set();
-const reported = new Set();
-for (const row of stock) {
-    const id = row['bt.productId'];
-    const store = row['bt.storeId'];
-    const key = JSON.stringify([id, store]);
-    if (row['bt.state'] !== 'NC' || row['bt.board'] !== 'Durham' ||
-        !checked.has(id) || checked.get(id) !== row['@timestamp'] ||
-        typeof store !== 'string' || !store.trim() || stores.has(key) ||
-        !Number.isSafeInteger(row['bt.quantity']) || row['bt.quantity'] <= 0 ||
-        (row['bt.mixedUse'] != null && typeof row['bt.mixedUse'] !== 'boolean')) {
-        throw new Error('Invalid or mismatched Durham stock');
+    const checked = new Map();
+    const data = watch.map(({ productId, productName, observedAt, status }) => {
+        if (typeof productId !== 'string' || !/^\d{5}$/.test(productId) ||
+            typeof productName !== 'string' || !productName.trim() ||
+            typeof observedAt !== 'string' || !Number.isFinite(Date.parse(observedAt)) ||
+            !['stocked', 'out_of_stock', 'not_listed'].includes(status)) {
+            throw new Error('Invalid Durham observation');
+        }
+        if (status === 'stocked') checked.set(productId, observedAt);
+        return { productId, productName, observedAt, status };
+    });
+    const stores = new Set();
+    const reported = new Set();
+    for (const row of stock) {
+        const id = row['bt.productId'];
+        const store = row['bt.storeId'];
+        const key = JSON.stringify([id, store]);
+        if (row['bt.state'] !== 'NC' || row['bt.board'] !== 'Durham' ||
+            !checked.has(id) || checked.get(id) !== row['@timestamp'] ||
+            typeof store !== 'string' || !store.trim() || stores.has(key) ||
+            !Number.isSafeInteger(row['bt.quantity']) || row['bt.quantity'] <= 0 ||
+            (row['bt.mixedUse'] != null && typeof row['bt.mixedUse'] !== 'boolean')) {
+            throw new Error('Invalid or mismatched Durham stock');
+        }
+        stores.add(key);
+        reported.add(id);
     }
-    stores.add(key);
-    reported.add(id);
+    if (reported.size !== checked.size) throw new Error('Missing Durham stock');
+    return { stock, watch: data };
 }
-if (reported.size !== checked.size) throw new Error('Missing Durham stock');
 
 function embed(html, id, rows) {
     const placeholder = `<script type="application/json" id="${id}">[]</script>`;
@@ -45,5 +47,12 @@ function embed(html, id, rows) {
     const safe = JSON.stringify(rows).replaceAll('<', '\\u003c');
     return html.replace(placeholder, () => placeholder.replace('[]', () => safe));
 }
-const html = embed(readFileSync(htmlPath, 'utf8'), 'durham-watch', data);
-writeFileSync(htmlPath, embed(html, 'nc-board-stock', stock));
+
+if (require.main === module) {
+    const [, , htmlPath, watchPath] = process.argv;
+    const { stock, watch } = readDurham(watchPath);
+    const html = embed(readFileSync(htmlPath, 'utf8'), 'durham-watch', watch);
+    writeFileSync(htmlPath, embed(html, 'nc-board-stock', stock));
+}
+
+module.exports = readDurham;

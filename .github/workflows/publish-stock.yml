@@ -51,7 +51,7 @@ jobs:
           bash scripts/stage-inventory.sh
           echo "number=$number" >> "$GITHUB_OUTPUT"
 
-      - name: Publish the validated pair with GitHub OIDC
+      - name: Publish the validated reports with GitHub OIDC
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           STOCK_ORIGIN: ${{ vars.CASK_WATCH_STOCK_ORIGIN }}
@@ -62,5 +62,6 @@ jobs:
             await publishStock({
               origin: process.env.STOCK_ORIGIN,
               run: process.env.STOCK_RUN,
+              snapshot: 'snapshots/inventory-' + process.env.STOCK_RUN,
               getIDToken: audience => core.getIDToken(audience)
             })

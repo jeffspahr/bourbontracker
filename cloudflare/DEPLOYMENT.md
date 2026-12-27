@@ -25,7 +25,9 @@ For a manual run, open **Actions**, select the workflow, choose **Run workflow**
 
 ## Private stock publisher
 
-The [publisher](../.github/workflows/publish-stock.yml) is off until configured. After a successful refresh on `main`, it downloads one complete inventory artifact, checks both regions using [the same validator](../scripts/stage-inventory.sh) and sends only the regional reports to the stock service. A manual run uses the latest successful refresh. Neither path queries stores or publishes the NC catalog.
+The [publisher](../.github/workflows/publish-stock.yml) is off until configured. After a successful refresh on `main`, it downloads one complete inventory artifact, checks both regions using [the same validator](../scripts/stage-inventory.sh) and uploads Wake and Virginia. A manual run reuses the latest successful refresh without querying stores. The catalog and rolling history stay in Actions.
+
+When the artifact also contains both Durham files, the [publisher](../scripts/publish-stock.cjs) checks them with the [Pages validator](../scripts/embed-watch.cjs) and validates store details before requesting an identity. It uploads `inventory-durham.json` with only the `stock` and `watch` arrays before committing the original `nc` and `va` digests. Deploy support for the optional upload in the stock service first. A retry can add Durham to an already published pair for the same run. If both files are absent the original two-report flow applies. An incomplete or invalid Durham snapshot stops publication.
 
 Each run is independently restorable. The publisher compresses each report with gzip and checks that the original bytes round-trip. If gzip would increase the size, it sends plain JSON. `X-Content-SHA256` covers the stored bytes. For `application/gzip` uploads, `X-Inventory-SHA256` and `X-Inventory-Length` describe the original JSON. The commit always uses the original digests, keeping the public JSON and conditional requests compatible across formats. Deploy a stock service that accepts both formats before enabling the publisher.
 

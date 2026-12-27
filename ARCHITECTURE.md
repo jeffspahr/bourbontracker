@@ -172,7 +172,7 @@ The client checks crawler rules before fetching inventory. Missing rules (HTTP 4
 
 ### Frontend deployment
 
-With the [private stock publisher](cloudflare/DEPLOYMENT.md#private-stock-publisher) enabled, a separate job validates a successful pair and publishes it through an authenticated Worker. With `CASK_WATCH_R2_WEB=true`, R2 serves the Wake and Virginia reports. Pages serves the small Durham board snapshot and watchlist together in both modes. The website combines them with Wake after validating the NC report. The native client receives its existing two reports unchanged.
+With the [private stock publisher](cloudflare/DEPLOYMENT.md#private-stock-publisher) enabled, a separate job validates a successful pair and publishes it through an authenticated Worker. With `CASK_WATCH_R2_WEB=true`, R2 serves the Wake and Virginia reports. Pages serves the small Durham board snapshot and watchlist together in both modes. The website combines them with Wake after validating the NC report. The publisher also combines the two Durham arrays into an optional `inventory-durham.json` report for native clients. The Wake and Virginia reports remain unchanged.
 
 R2 stores a version of each report under its refresh number. The publisher verifies lossless gzip compression when it reduces the payload. Original JSON hashes identify a complete pair regardless of storage encoding. A new client can read a single version without downloading or replaying earlier reports.
 
@@ -183,7 +183,7 @@ R2 stores a version of each report under its refresh number. The publisher verif
 
 **Key Files**:
 - `.github/workflows/inventory-refresh.yml`: Inventory refresh workflow
-- `.github/workflows/publish-stock.yml`: Paired report publishing using GitHub OIDC
+- `.github/workflows/publish-stock.yml`: Regional reports and optional Durham coverage using GitHub OIDC
 - `scripts/prepare-inventory.sh` restores the cache and builds the catalog. Run `bash test/prepare-inventory.sh` with jq to test it offline.
 - `.github/workflows/deploy-cloudflare.yml`: Frontend deploy workflow
 - `scripts/stage-inventory.sh` checks the snapshot number and both regional files before staging them. Run `bash test/stage-inventory.sh` with jq to test it offline.
