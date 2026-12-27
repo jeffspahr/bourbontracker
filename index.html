@@ -926,6 +926,7 @@
 
     <details id="inventory-coverage">
         <summary><span id="verify-hint" hidden>Why verify? · </span><span id="coverage-title">Inventory coverage</span></summary>
+        <p id="coverage-counts" hidden></p>
         <div id="va-coverage" hidden>
             <p>Virginia ABC hides counts for limited releases. A bottle missing here may still be on a store shelf.</p>
             <nav aria-label="Virginia ABC releases">
@@ -941,7 +942,6 @@
                 <ul id="durham-products" aria-label="Durham product checks" tabindex="0"></ul>
             </section>
             <p id="coverage-boards"></p>
-            <p id="coverage-counts" hidden></p>
             <p>Some stores also fill orders for bars and restaurants. New Hanover says weekly deliveries can affect counts. Check with the store before traveling.</p>
             <nav aria-label="Other inventory and shipment lookups">
                 <a href="https://www.durhamabc.com/drops" target="_blank" rel="noopener noreferrer">Durham releases ↗</a>
@@ -983,6 +983,7 @@
         </div>
     </dialog>
 
+    <div id="va-status" class="notice" role="status" data-va-paused="false" hidden></div>
     <div id="partial-results" class="notice" role="status" hidden>
         <span id="partial-message"></span>
         <button class="filter-btn filter-btn-clear" onclick="loadInventory()">Retry</button>
@@ -1041,6 +1042,7 @@
         let stores = [];
         let listView = false;
         const REGION_STORAGE_KEY = 'bt-region';
+        const virginiaPaused = document.getElementById('va-status').getAttribute('data-va-paused') === 'true';
 
         // Regional files group inventory by state. Local board names come
         // from their rows, with county as the fallback for older NC files.
@@ -1177,6 +1179,7 @@
         // Treat older board records and mixed-use counts as separate evidence.
         // Keep each row visible and count it only once if both caveats apply.
         function needsConfirmation(item) {
+            if (virginiaPaused && item['bt.state'] === 'VA') return true;
             if (item['bt.mixedUse'] === true) return true;
             const source = item['bt.sourceDate'];
             if (!source) return false;
@@ -2486,20 +2489,26 @@
         function updateStats(inventory) {
             let totalItems = 0;
             let other = 0;
+            let hasSavedVA = false;
             for (const item of inventory) {
+                if (virginiaPaused && item['bt.state'] === 'VA') hasSavedVA = true;
                 if (needsConfirmation(item)) other += item['bt.quantity'];
                 else totalItems += item['bt.quantity'];
             }
-            document.getElementById('bottle-label').textContent = other ? 'Retail:' : 'Bottles:';
-            document.getElementById('verify-stat').hidden = !other;
+            const savedVAOnly = hasSavedVA && !totalItems &&
+                inventory.every(item => item['bt.state'] === 'VA');
+            document.getElementById('bottle-label').textContent = savedVAOnly ? 'To verify:' : other ? 'Retail:' : 'Bottles:';
+            document.getElementById('verify-stat').hidden = !other || savedVAOnly;
             document.getElementById('verify-hint').hidden = !other;
             document.getElementById('other-counts').textContent = other.toLocaleString();
             const note = document.getElementById('coverage-counts');
             note.hidden = !other;
-            note.textContent = 'The retail count excludes bottles at mixed-use stores and records dated more than a week ago. These bottles appear under “To verify” and remain visible in store and product results.';
+            note.textContent = savedVAOnly ? '' :
+                'The retail count excludes bottles at mixed-use stores and records dated more than a week ago. These bottles appear under “To verify” and remain visible in store and product results.';
+            if (hasSavedVA) note.textContent += ' Virginia counts come from the last saved report. Call the store to check current availability.';
             const uniqueProducts = new Set(inventory.map(productKey)).size;
             const uniqueStores = new Set(inventory.map(storeKey)).size;
-            document.getElementById('total-items').textContent = totalItems.toLocaleString();
+            document.getElementById('total-items').textContent = (savedVAOnly ? other : totalItems).toLocaleString();
             document.getElementById('unique-products').textContent = uniqueProducts.toLocaleString();
             document.getElementById('stores-count').textContent = uniqueStores.toLocaleString();
         }
@@ -2508,6 +2517,7 @@
             // Freshness describes the loaded data even when the current filters match nothing.
             let latestRecord = '';
             let latestTimestamp = -Infinity;
+            let lastVirginiaCheck = -Infinity;
             if (selectedBoard === 'Durham' || selectedBoard === 'all') {
                 for (const check of durhamWatch) latestTimestamp = Math.max(latestTimestamp, Date.parse(check.observedAt));
             }
@@ -2519,12 +2529,19 @@
                     continue;
                 }
                 const timestamp = new Date(item['@timestamp']).getTime();
-                if (Number.isFinite(timestamp)) latestTimestamp = Math.max(latestTimestamp, timestamp);
+                if (!Number.isFinite(timestamp)) continue;
+                if (item['bt.state'] === 'VA') lastVirginiaCheck = Math.max(lastVirginiaCheck, timestamp);
+                latestTimestamp = Math.max(latestTimestamp, timestamp);
             }
+            const localTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short' });
+            const notice = document.getElementById('va-status');
+            notice.hidden = !virginiaPaused || !Number.isFinite(lastVirginiaCheck);
+            notice.textContent = notice.hidden ? '' :
+                `Virginia updates paused. Last checked ${localTime.format(lastVirginiaCheck)}. Confirm stock with the store.`;
             const checked = Number.isFinite(latestTimestamp);
             document.getElementById('freshness-label').textContent = !checked && latestRecord ? 'Latest record:' : 'Last checked:';
             document.getElementById('last-updated').textContent = checked
-                ? new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short' }).format(latestTimestamp)
+                ? localTime.format(latestTimestamp)
                 : latestRecord || 'Not available';
         }
 

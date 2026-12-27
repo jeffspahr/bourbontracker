@@ -136,6 +136,9 @@ python3 -B dict2json.py > products.json.tmp && mv products.json.tmp products.jso
 # Run the Tracker
 
 ## Command Line Options
+
+Use `-va=false` for North Carolina. Virginia’s [crawler rules](docs/inventory-access.md#virginia) currently exclude its inventory path. The local CLI retains its flags for compatibility and checks the rules before querying stock.
+
 ```bash
 # Virginia ABC only (default)
 ./tracker
@@ -186,6 +189,8 @@ python3 -B dict2json.py > products.json.tmp && mv products.json.tmp products.jso
 - [Other board searches and shipment references](docs/nc-boards.md) stay separate from reported retail inventory.
 
 ### Scheduled coverage
+
+**Virginia updates are paused.** The site shows the date of the last Virginia check in both Virginia and All Regions. These saved counts appear under **To verify**. Wake and Durham can refresh independently of Virginia.
 
 [Refresh Inventory](.github/workflows/inventory-refresh.yml) is scheduled every six hours at 00:17, 06:17, 12:17 and 18:17 UTC. It also supports manual runs on `main`. Each successful run saves the Wake and Virginia reports and the merged NC catalog. The website embeds Durham stock and coverage. The [stock publisher](cloudflare/DEPLOYMENT.md#private-stock-publisher) delivers them separately so existing clients can keep reading the original pair. With `NC_BOARDS=wake,durham`, the [15-code Durham watchlist](cmd/tracker/durham-watch.txt) runs alongside Wake. The coverage panel shows each product’s last check. The [history file](docs/nc-boards.md#durham-history) retains each new observation across runs. Live inventory requests run one at a time per host and honor crawler rules, denials and server retry delays. Keep `inventory-checks.state` beside the inventory files between runs. [Access notes](docs/inventory-access.md) explain what a refusal means, how to interpret release listings and which existing public records could help.
 

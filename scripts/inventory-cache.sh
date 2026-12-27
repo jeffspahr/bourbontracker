@@ -54,7 +54,8 @@ restore_cache() {
 
 save_cache() {
   # A failed NC attempt must not overwrite a previously usable stock/catalog pair.
-  if [[ $1 == success ]]; then
+  # Manual releases can deliberately reuse older published Wake rows.
+  if [[ $1 == success && ${DURHAM_ONLY:-false} != true && ${CACHE_ONLY:-false} != true ]]; then
     cp inventory-nc.json nc-catalog.json refresh-cache/
   fi
   cp inventory-checks.state refresh-cache/

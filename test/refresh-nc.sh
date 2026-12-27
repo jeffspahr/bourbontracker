@@ -25,7 +25,7 @@ case $3 in
     cat > refresh-cache/durham-history.jsonl <<'JSON'
 {"productId":"18366","productName":"Previous","observedAt":"2026-12-25T23:00:00Z","status":"out_of_stock"}
 {"productId":"00026","productName":"A </script><script>$&","observedAt":"2026-12-26T00:00:01Z","status":"not_listed"}
-{"productId":"18366","productName":"B","observedAt":"2026-12-26T00:00:03Z","status":"stocked","stores":[{"quantity":8}]}
+{"productId":"18366","productName":"B","observedAt":"2026-12-26T00:00:03Z","status":"stocked","stores":[{"id":"7","quantity":8},{"id":"8","quantity":0}]}
 {"productId":"20195","productName":"C","observedAt":"2026-12-26T00:00:05Z","status":"out_of_stock"}
 JSON
     ;;
@@ -88,3 +88,82 @@ NC_BOARDS=wake NC_WATCH= refresh
 [[ ! -f durham-watch.json ]]
 jq -e 'length == 1 and .[0]["bt.county"] == "Wake"' inventory-nc.json >/dev/null
 echo 'Durham rollout, watchlist embedding, cache reuse, provider stop and rollback passed.'
+
+# A VA pause must preserve the exact published file without rolling Wake back.
+rm -rf deploy
+export NC_BOARDS=wake,durham NC_WATCH=00026,18366,20195 VA_PAUSED=true
+rm -f inventory-va.json
+refresh
+cmp "$snapshot/inventory-va.json" inventory-va.json
+jq -e '.[0]["bt.quantity"] == 7' inventory-nc.json >/dev/null
+
+# Restoring a complete cache after VA blocked a release needs no provider.
+jq '.[0]["@timestamp"]="2026-12-26T01:23:00Z"' inventory-nc.json > refresh-cache/inventory-nc.json
+echo '[{"nc_code":"00001","listing_type":"Listed","brand_name":"Wake"}]' > nc-products.json
+cp nc-products.json refresh-cache/nc-catalog.json
+echo '{"Virginia":{"stop":{"host":"example.test","status":403}}}' > inventory-checks.state
+cp inventory-checks.state refresh-cache/
+cp -R refresh-cache before
+mkdir saved
+cp "$snapshot/inventory-va.json" saved/
+rm -f calls
+export CACHE_ONLY=true
+recover() {
+  rm -rf deploy
+  rm -f inventory-{va,nc,durham}.json durham-watch.json nc-catalog.json
+  bash "$root/scripts/prepare-inventory.sh" &&
+    refresh
+}
+recover
+[[ ! -e calls ]]
+cmp inventory-va.json saved/inventory-va.json
+for file in inventory-nc.json nc-catalog.json inventory-durham.json durham-watch.json; do
+  cmp "$file" "before/$file"
+done
+bash "$root/scripts/inventory-cache.sh" save success
+diff -r before refresh-cache
+reject_cache() {
+  if recover >log 2>&1 || [[ -e calls ]]; then
+    echo "Unsafe saved release accepted or tracker called: $1"; exit 1
+  fi
+}
+for file in inventory-nc.json nc-catalog.json inventory-durham.json durham-watch.json durham-history.jsonl; do
+  rm "refresh-cache/$file"
+  reject_cache "missing $file"
+  cp "before/$file" refresh-cache/
+done
+for bad in '[]' '.[0]["bt.county"]="Other"' '.[0]["bt.productId"]="00003"' 'del(.[0]["@timestamp"])' '.[0]["@timestamp"]="2026-02-30T00:00:00Z"'; do
+  jq "$bad" before/inventory-nc.json > refresh-cache/inventory-nc.json
+  reject_cache "bad Wake rows $bad"
+done
+cp before/inventory-nc.json refresh-cache/
+for bad in '[]' 'del(.[0]["@timestamp"])' '.[0]["@timestamp"]="2026-02-30T00:00:00Z"'; do
+  jq "$bad" saved/inventory-va.json > "$snapshot/inventory-va.json"
+  reject_cache "bad VA rows $bad"
+done
+cp saved/inventory-va.json "$snapshot/"
+head -n 2 before/durham-history.jsonl > refresh-cache/durham-history.jsonl
+reject_cache 'incomplete Durham history'
+jq -c 'if .status == "stocked" then .stores[1].quantity = 3 else . end' before/durham-history.jsonl > refresh-cache/durham-history.jsonl
+reject_cache 'missing one of two positive stores'
+cp before/durham-history.jsonl refresh-cache/
+for bad in '[]' '.[0]["bt.quantity"]=9' '.[0]["bt.mixedUse"]=true' '.[0]["bt.storeId"]="8"'; do
+  jq "$bad" before/inventory-durham.json > refresh-cache/inventory-durham.json
+  reject_cache "mismatched Durham inventory $bad"
+done
+cp before/inventory-durham.json refresh-cache/
+NC_WATCH=12345 reject_cache 'different watchlist'
+DURHAM_ONLY=true reject_cache 'conflicting modes'
+NC_BOARDS=wake NC_WATCH= recover
+[[ ! -e calls && ! -f durham-watch.json && ! -f inventory-durham.json ]]
+cmp inventory-nc.json before/inventory-nc.json
+diff -r before refresh-cache
+
+# A Durham-only dispatch preserves older published Wake for this release
+# without replacing the newer Wake scan for the next scheduled job.
+export CACHE_ONLY=false DURHAM_ONLY=true
+recover
+cmp inventory-nc.json "$snapshot/inventory-nc.json"
+bash "$root/scripts/inventory-cache.sh" save success
+cmp before/inventory-nc.json refresh-cache/inventory-nc.json
+echo 'VA pause, cache-only release, corrupted inputs and newer Wake preservation passed.'

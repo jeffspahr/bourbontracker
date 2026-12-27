@@ -7,6 +7,10 @@ on:
         description: Refresh Durham and preserve published Wake and Virginia observations
         type: boolean
         default: false
+      cache_only:
+        description: Publish the completed NC cache with the previous Virginia report without provider requests
+        type: boolean
+        default: false
   schedule:
     - cron: '17 */6 * * *' # Every 6 hours, off the top of the hour
 
@@ -24,16 +28,23 @@ jobs:
     # All live refreshes must consume and update the same access restrictions.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    env:
+      CACHE_ONLY: ${{ inputs.cache_only || false }}
+      DURHAM_ONLY: ${{ inputs.durham_only || false }}
+      # Virginia disallows the current inventory path. Resume only after review.
+      VA_PAUSED: ${{ vars.VA_REFRESH_ENABLED != 'true' }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
 
       - name: Set up Go
+        if: ${{ !inputs.cache_only }}
         uses: actions/setup-go@v7
         with:
           go-version: '1.25'
 
       - name: Build tracker and NC scraper
+        if: ${{ !inputs.cache_only }}
         run: go build -o bin/ ./cmd/tracker ./cmd/nc-scraper
 
       - name: Restore checks and the last completed NC scan
@@ -42,8 +53,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/inventory-cache.sh restore
 
-      - name: Bootstrap NC from the last successful regional pair
-        if: inputs.durham_only || hashFiles('refresh-cache/inventory-nc.json') == ''
+      - name: Restore the last successful pair for paused regions or first use
+        if: inputs.cache_only || inputs.durham_only || env.VA_PAUSED == 'true' || hashFiles('refresh-cache/inventory-nc.json') == ''
         uses: dawidd6/action-download-artifact@v28
         with:
           workflow: inventory-refresh.yml
@@ -56,7 +67,7 @@ jobs:
           if_no_artifact_found: fail
 
       - name: Fetch NC warehouse report
-        if: ${{ !inputs.durham_only }}
+        if: ${{ !inputs.durham_only && !inputs.cache_only }}
         # A network or format change must not prevent checking known products.
         run: ./bin/nc-scraper -output nc-report.json
         continue-on-error: true
@@ -69,19 +80,18 @@ jobs:
         env:
           NC_BOARDS: ${{ vars.NC_BOARDS || 'wake' }}
           NC_WATCH: ${{ vars.NC_WATCH }}
-          DURHAM_ONLY: ${{ inputs.durham_only || false }}
         run: bash scripts/refresh-nc.sh
         # A cold Wake scan is serialized at one request per second.
         timeout-minutes: 165
 
       - name: Refresh Virginia
-        if: ${{ !inputs.durham_only }}
+        if: ${{ !inputs.durham_only && !inputs.cache_only && env.VA_PAUSED == 'false' }}
         run: ./bin/tracker -va
         timeout-minutes: 60
 
       - name: Preserve restrictions and completed NC work even if Virginia failed
         id: cache
-        if: ${{ always() && steps.restore.outcome == 'success' }}
+        if: ${{ always() && steps.restore.outcome == 'success' && (!inputs.cache_only || steps.nc.outcome == 'success') }}
         run: bash scripts/inventory-cache.sh save "${{ steps.nc.outcome }}"
 
       - name: Save refresh cache

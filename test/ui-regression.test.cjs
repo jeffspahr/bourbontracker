@@ -94,13 +94,14 @@ function deferred() {
     return { promise, resolve };
 }
 
-function application(fetch) {
+function application(fetch, { virginiaPaused = false } = {}) {
     const elements = new Map();
     const getElement = id => {
         if (!elements.has(id)) elements.set(id, new Element());
         return elements.get(id);
     };
     getElement('error').hidden = true;
+    getElement('va-status').setAttribute('data-va-paused', String(virginiaPaused));
     getElement('product-dropdown').style.display = 'none';
     const map = {
         controls: { topLeft: [] },
@@ -150,6 +151,42 @@ function application(fetch) {
     run("regionInitialized = true; selectedRegion = 'VA'; map = testMap; infoWindow = { close() {} };");
     return { run, getElement, context };
 }
+
+test('a carried Virginia report keeps its own date and stays out of combined retail totals', async () => {
+    const va = inventoryItem('VA', '001111');
+    const nc = { ...inventoryItem('NC', '00026'), 'bt.county': 'Wake', '@timestamp': '2026-12-27T13:57:15Z' };
+    const fetch = async url => response([url.includes('-va.') ? va : nc]);
+    const app = application(fetch, { virginiaPaused: true });
+    const note = app.getElement('va-status');
+    await app.run('loadInventory()');
+    assert.equal(note.hidden, false);
+    assert.match(note.textContent, /Virginia updates paused/);
+    const vaDate = app.getElement('last-updated').textContent;
+    assert.ok(note.textContent.includes(vaDate));
+    assert.equal(app.getElement('bottle-label').textContent, 'To verify:');
+    assert.match(app.getElement('coverage-counts').textContent, /Virginia counts come from the last saved report/);
+    assert.doesNotMatch(app.getElement('coverage-counts').textContent, /mixed-use/);
+    assert.equal(app.getElement('total-items').textContent, '3');
+    assert.equal(app.getElement('verify-stat').hidden, true);
+    app.getElement('region-select').value = 'all';
+    await app.run('filterByRegion()');
+    assert.equal(note.hidden, false);
+    assert.ok(note.textContent.includes(vaDate));
+    assert.notEqual(app.getElement('last-updated').textContent, vaDate);
+    assert.equal(app.getElement('total-items').textContent, '3');
+    assert.equal(app.getElement('other-counts').textContent, '3');
+    assert.equal(app.run("allProducts['VA:001111'].other"), 3);
+    assert.equal(app.getElement('verify-stat').hidden, false);
+    assert.match(app.getElement('coverage-counts').textContent, /Virginia/);
+    app.getElement('region-select').value = 'NC';
+    await app.run('filterByRegion()');
+    assert.equal(note.hidden, true);
+    assert.equal(app.getElement('verify-stat').hidden, true);
+    const active = application(fetch);
+    await active.run('loadInventory()');
+    assert.equal(active.getElement('va-status').hidden, true);
+    assert.equal(active.getElement('bottle-label').textContent, 'Bottles:');
+});
 
 test('changing region removes unavailable product selections and refreshes chips', async () => {
     const app = application(async url => response([
