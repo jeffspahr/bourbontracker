@@ -106,11 +106,3 @@ func TestRejectIncompleteStock(t *testing.T) {
 		}
 	}
 }
-
-func TestSameBrandSizes(t *testing.T) {
-	for size, want := range map[string]string{".75L": "750 ml", "1.00L": "1 L", "700ML": "700 ml"} {
-		if got := productName(nc.Product{BrandName: "Bourbon", Size: size}); got != "Bourbon "+want {
-			t.Fatal(size, got)
-		}
-	}
-}

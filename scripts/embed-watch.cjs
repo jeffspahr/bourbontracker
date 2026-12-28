@@ -56,3 +56,4 @@ if (require.main === module) {
 }
 
 module.exports = readDurham;
+module.exports.embed = embed;

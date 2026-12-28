@@ -49,21 +49,6 @@ func matchesCode(got, code string) bool {
 	return got == code || got != "" && got == strings.TrimLeft(code, "0")
 }
 
-// The same brand can occur under several PLUs for different bottle sizes.
-func productName(product nc.Product) string {
-	size := strings.TrimSpace(product.Size)
-	if raw, ok := strings.CutSuffix(strings.ToUpper(size), "L"); ok {
-		if liters, err := strconv.ParseFloat(raw, 64); err == nil && liters > 0 && liters < 100 {
-			if liters < 1 {
-				size = strconv.FormatFloat(liters*1000, 'f', -1, 64) + " ml"
-			} else {
-				size = strconv.FormatFloat(liters, 'f', -1, 64) + " L"
-			}
-		}
-	}
-	return tracker.NormalizeProductName(product.BrandName + " " + size)
-}
-
 func parseProduct(product nc.Product, status int, body io.Reader) ([]tracker.InventoryItem, error) {
 	if status != http.StatusOK && status != http.StatusNotFound {
 		return nil, fmt.Errorf("unexpected HTTP status %d", status)
@@ -110,7 +95,7 @@ func parseProduct(product nc.Product, status int, body io.Reader) ([]tracker.Inv
 	base := tracker.InventoryItem{
 		Timestamp:   time.Now().UTC(),
 		ProductID:   product.NCCode,
-		ProductName: productName(product),
+		ProductName: product.DisplayName(),
 		PriceCents:  tracker.ParsePriceCents(clean(details.NextFiltered("div"))),
 		State:       "NC",
 		Board:       "Durham",

@@ -1,13 +1,14 @@
 # North Carolina ABC board coverage
 
-Cask Watch combines local board results under North Carolina. The production Wake and Virginia reports remain compatible with clients that only support those regions. The website adds the small Durham stock and watchlist from the same numbered refresh. Select **North Carolina** and choose an **ABC board** when multiple boards are covered. The picker, list, map and totals filter the saved file locally. A missing result can mean a board did not check that bottle. Switching boards keeps the selected bottle visible even when the new board has no report.
+Cask Watch combines local board results under North Carolina. The production Wake and Virginia reports remain compatible with clients that only support those regions. The website adds Durham and High Point stock and watchlists from the same numbered refresh. Select **North Carolina** and choose an **ABC board** when multiple boards are covered. The picker, list, map and totals filter the saved file locally. A missing result can mean a board did not check that bottle. Switching boards keeps the selected bottle visible even when the new board has no report.
 
-## Coverage reviewed December 26, 2026
+## Coverage reviewed December 28, 2026
 
 | Source | Available evidence | How Cask Watch uses it |
 | --- | --- | --- |
 | [Wake](https://wakeabc.com/search-our-inventory/) | Search by five-digit NC code, store address, quantity and bottle price | Existing catalog tracker. Shelf history and confidence apply only to Wake. |
 | [Durham](https://www.durhamabc.com/products/18366) | Per-code pages with a PLU, store table, board totals and prices | Opt-in live watchlist. Store IDs and addresses must agree with the [store directory](https://www.durhamabc.com/stores). [Drops](https://www.durhamabc.com/drops) are events, separate from stock. |
+| [High Point](https://highpointabc.com/pages/view-inventory) | Per-code counts for seven stores, sizes and prices | [Manually checked watchlist and downloadable history](#high-point-stock-reports). The report does not distinguish customer channels. |
 | [New Hanover](https://nh.abcgo.app/) | Product totals and nine [store locations](https://www.newhanovercountyabc.com/locations-hours/). Sample records were dated October 25. | A pilot returned HTTP 403. Live checks stopped. Local imports only. The board also takes [monthly store counts](inventory-access.md#new-hanover). |
 | [Mecklenburg](https://www.meckabc.com/) | Public product search. Its [search code](https://www.meckabc.com/_assets_/js/scripts.js) uses a provider whose [crawler rules](https://cms.revize.com/robots.txt) disallow automated requests. | Manual search. Look for an independent export. |
 | [Greensboro](https://www.greensboroabc.com/) | The [shop FAQ](https://shop.greensboroabc.com/faq) limits online availability of allocated products. The [shop terms](https://shop.greensboroabc.com/terms-of-service) require consent for redistribution. | Manual lookup only. |
@@ -59,6 +60,78 @@ For local collection use `-nc-history-dir` with an existing directory and reuse 
 ```sh
 jq -c 'select(.productId == "20611") | {observedAt, status, stores}' durham-history.jsonl
 ```
+
+## High Point stock reports
+
+On the website, select **North Carolina**, then **High Point**. Expand the watchlist to see the last check for each of [Durham’s 15 default codes](../cmd/tracker/durham-watch.txt) and download the dated CSV. The map shows positive counts. The CSV preserves all seven store columns, including explicit zeros. Blank counts mean the search yielded no exact match. Counts at least 24 hours old move to **To verify**.
+
+The [board report](https://highpointabc.com/pages/view-inventory) describes hourly updates. It does not show when each bottle was counted or whether quantities include reservations or permit orders. Microsoft lists [data export from published visuals](https://learn.microsoft.com/en-us/power-bi/collaborate-share/service-publish-to-web#considerations-and-limitations) as unsupported. The report host returned an HTML error page for its crawler rules during review. Use the public report manually. The importer has no network client.
+
+### Record a check
+
+Use the most recent successful **Refresh Inventory** run on `main`. Its numbered artifact holds the original catalog, watch, stock and complete High Point history. The command below prints each code’s earliest next check in UTC and works offline after download.
+
+```sh
+review=$(mktemp -d)
+gh run download "$RUN_ID" --name "inventory-$RUN_NUMBER" --dir "$review"
+node scripts/highpoint.cjs "$review" --due
+```
+
+Reuse each result for at least 24 hours, including a search without a match. Search one due NC code at a time and allow at least 12 seconds between submissions. These are local safeguards. Honor any longer wait requested by the service. Stop on an access restriction, error, incomplete page or unexpected format. Do not interpret these as stock changes.
+
+Create a UTF-8 `capture.csv` with the following header. Record the actual observation time with its time zone. Use the full five-digit NC code.
+
+```csv
+observed_at,NC Code,Description,Bottle Size (L),Retail Price,Wendover Ave,Fairfield Rd,Parris Ave,Gate City Blvd,English Rd,Skeet Club Rd,Brookridge Lane,result
+```
+
+- For `reported`, copy the name, liters to three decimal places, price and all seven whole-bottle counts, including zeros. Verify code and size. Omit partial rows.
+- Use `no_match` only when the NC code search completes without an exact row. Leave every field between NC Code and result empty. Earlier description-only misses use `description_miss` so their weaker evidence remains identifiable.
+
+### Verify and publish
+
+Preview the capture against a disposable copy of the downloaded release. The first import must cover the 15 codes. Later captures can cover any subset. The importer rejects conflicting, incomplete, out-of-order and future observations. Replaying an identical observation is safe.
+
+```sh
+go run ./cmd/highpoint-import -watch-file cmd/tracker/durham-watch.txt \
+  -nc-products "$review/nc-catalog.json" -out-dir "$review" capture.csv
+node scripts/highpoint.cjs "$review"
+```
+
+Review the new rows in `high-point-history.jsonl`, the latest `highpoint-watch.json` and the positive counts in `inventory-highpoint.json`. To rebuild the two views from the ledger, omit `capture.csv` from the Go command. Keep original captures in a separate location. Never include credentials or personal data in workflow inputs.
+
+```sh
+test -s capture.csv && gh workflow run inventory-refresh.yml --ref main -F highpoint_csv=@capture.csv
+```
+
+A capture runs by itself. It copies the published reports, skips all provider requests and leaves their access restrictions and caches untouched. Later scheduled and recovery runs carry the High Point files forward unchanged. Copying a report never adds a reading or advances its timestamp. Each numbered release includes the full ledger. Keep an independent backup before artifacts expire.
+
+For first deployment, verify the seeded release, set the repository variable `CASK_WATCH_HIGHPOINT=true` and run **Deploy to Cloudflare Pages** on `main`. Pages embeds the latest checks and counts and builds `high-point-history.csv`. The stock publisher keeps the existing native client contract. Set the variable to `false` and redeploy Pages to hide the board while preserving its history.
+
+### Separate local imports
+
+For research outside the watchlist, use a different directory. Remove the final `result` column, supply only complete reported rows and pass all earlier CSVs on each run. Codes missing from the catalog remain flagged with `catalogMatched: false`. This mode writes only a local ledger and rejects changes to existing history.
+
+```sh
+mkdir -p ./research
+go run ./cmd/highpoint-import -nc-products nc-products.json -out-dir ./research ./captures/*.csv
+```
+
+### Store locations
+
+Map pins use address points from [High Point GIS](https://gisentapp01.highpointnc.gov/server/rest/services/Addresses/MapServer/0), [Guilford County GIS](https://gcgis.guilfordcountync.gov/arcgis/rest/services/SiteStructureAddressPoints/MapServer/0) and [AddressNC](https://services.gis.nc.gov/secure/rest/services/AddressNC/NC1Map_Addresses/FeatureServer/0).
+
+The [Commission list](https://abc2.nc.gov/StoresBoards/BoardList) identifies the board as 123. The [directory](https://abc2.nc.gov/Districts/Board/100) and [store numbers](https://booking.page/en/company/page/highpointabcboard) give this crosswalk. The number in the directory URL is a separate identifier.
+
+| Report column | Store | Street address | City |
+| --- | --- | --- | --- |
+| Wendover Ave | 1 | 4835 W. Wendover Ave, Suite 147 | Jamestown |
+| Fairfield Rd | 2 | 201 W. Fairfield Rd | High Point |
+| Parris Ave | 3 | 242 E. Parris Ave | High Point |
+| Gate City Blvd | 5 | 6023-A West Gate City Blvd | Greensboro |
+| English Rd | 6 | 2806 English Rd | High Point |
+| Skeet Club Rd | 7 | 1583 Skeet Club Rd | High Point |
+| Brookridge Lane | 8 | 3318 Brookridge Lane | High Point |
 
 ## New Hanover imports
 

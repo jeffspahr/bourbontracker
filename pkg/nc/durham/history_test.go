@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/jeffspahr/bourbontracker/pkg/nc"
 )
 
 func TestHistoryIncludesOnlyNewVerifiedObservations(t *testing.T) {
@@ -52,7 +54,7 @@ func TestHistoryIncludesOnlyNewVerifiedObservations(t *testing.T) {
 	first := save()
 	decoder := json.NewDecoder(bytes.NewReader(first))
 	for i, want := range []string{"not_listed", "stocked", "out_of_stock"} {
-		var o observation
+		var o nc.Observation
 		if err := decoder.Decode(&o); err != nil || o.Status != want || o.Board != "Durham" || o.ObservedAt.IsZero() {
 			t.Fatal(i, o, err)
 		}
