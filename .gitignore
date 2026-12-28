@@ -26,6 +26,9 @@ durham-history.jsonl
 high-point-history.jsonl
 /inventory-durham.json
 /durham-watch.json
+/inventory-highpoint.json
+/highpoint-watch.json
+/high-point-history.csv
 /refresh-cache/
 inventory-test.json
 *.previous
