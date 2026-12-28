@@ -1265,3 +1265,199 @@ test('missing, invalid or mismatched watch metadata cannot replace NC stock or c
         assert.equal(app.getElement('total-items').textContent, '3');
     }
 });
+
+const hpSource = 'https://highpointabc.com/pages/view-inventory';
+const hpChecked = '2026-12-28T16:33:33Z';
+const hpSearched = '2026-12-27T15:33:17Z';
+
+function highPointFixture() {
+    const codes = fs.readFileSync(path.join(__dirname, '../cmd/tracker/durham-watch.txt'), 'utf8').trim().split(',');
+    const counts = {
+        '17720': [4, 6, 10, 5, 7, 12, 0],
+        '23087': [5, 4, 7, 0, 7, 9, 5],
+        '23566': [0, 0, 0, 0, 0, 8, 8]
+    };
+    const stock = [];
+    const watch = codes.map(productId => {
+        const quantities = counts[productId];
+        const productName = 'Bottle <b>' + productId + '</b>';
+        const status = quantities ? 'stocked' : 'no_exact_match';
+        const observedAt = quantities ? hpChecked : hpSearched;
+        quantities?.forEach((quantity, index) => {
+            const number = [1, 2, 3, 5, 6, 7, 8][index];
+            if (quantity) stock.push(ncRow('Guilford', productId, 'highpoint-store-' + number, {
+                'bt.board': 'High Point', 'bt.storeAddress': number + ' Main St, NC', 'bt.storeurl': hpSource,
+                'bt.productName': productName, 'bt.quantity': quantity, 'bt.listingType': 'Listed', '@timestamp': observedAt
+            }));
+        });
+        return { productId, productName, status, observedAt };
+    });
+    return { watch, stock };
+}
+
+function embedHighPoint(app, { watch, stock }) {
+    app.getElement('highpoint-watch').textContent = JSON.stringify(watch);
+    app.getElement('highpoint-stock').textContent = JSON.stringify(stock);
+    app.run("Date.now = () => Date.parse('2026-12-28T18:00:00Z'); selectedRegion = 'NC'");
+}
+
+function selectBoard(app, name) {
+    app.getElement('board-select').value = name;
+    app.run('filterByBoard()');
+}
+
+test('High Point and Durham share the watch codes, keeping each board’s stores and checks separate', async () => {
+    for (const id of ['highpoint-watch', 'highpoint-stock']) {
+        assert.equal(html.split(`<script type="application/json" id="${id}">[]</script>`).length, 2);
+    }
+    assert.match(html, /id="highpoint-coverage"[^]*?href="high-point-history.csv" download>Download High Point history/);
+    const calls = [];
+    const app = application(async url => {
+        calls.push(url);
+        return response([ncRow('Wake', '17720', '1'), ncRow('Durham', '17720', '1')]);
+    });
+    app.getElement('durham-watch').textContent = JSON.stringify([durhamCheck('17720', 'stocked')]);
+    const { stock, watch } = highPointFixture();
+    embedHighPoint(app, { stock, watch });
+    await app.run('loadInventory()');
+    assert.deepEqual(app.getElement('board-select').children.map(o => o.value), ['all', 'Durham', 'High Point', 'Wake']);
+    assert.equal(app.getElement('total-items').textContent, '103');
+    assert.equal(app.getElement('stores-count').textContent, '9');
+    assert.equal(app.getElement('unique-products').textContent, '3');
+    selectBoard(app, 'High Point');
+    assert.equal(app.getElement('durham-coverage').hidden, true);
+    assert.equal(app.getElement('highpoint-coverage').hidden, false);
+    assert.match(app.getElement('coverage-title').textContent, /High Point · 15 watched · 3 reporting stock/);
+    const products = app.getElement('highpoint-products');
+    assert.equal(products.childElementCount, 15);
+    assert.equal(products.querySelectorAll('b').length, 0);
+    const sorted = watch.sort((a, b) => Number(b.status === 'stocked') - Number(a.status === 'stocked'));
+    for (const [i, item] of products.children.entries()) {
+        const row = sorted[i];
+        const stocked = row.status === 'stocked';
+        assert.equal(item.querySelector('strong').textContent, row.productName + ' · ' + row.productId);
+        assert.equal(item.querySelector('time').dateTime, row.observedAt);
+        assert.match(item.querySelector('time').textContent, stocked ? /Checked/ : /Searched/);
+        assert.equal(item.querySelector('span').textContent, stocked ? 'Stock reported' : 'No exact match');
+    }
+    assert.equal(app.getElement('total-items').textContent, '97');
+    assert.equal(app.getElement('verify-stat').hidden, true);
+    assert.equal(app.run('markers.length'), 7);
+    assert.equal(app.run('listingInventory.length'), 14);
+    const store = app.run('storeDetails(stores[0])');
+    assert.equal(store.querySelector('.store-link').href, hpSource);
+    assert.match(store.querySelector('.stock-note').textContent, /reserved/);
+    assert.ok(store.querySelectorAll('small').some(el => el.textContent.includes(app.getElement('last-updated').textContent)));
+    assert.equal(store.querySelector('.check-shelf'), null);
+    assert.equal(new URL(app.run('storeAddress(stores[0]).href')).searchParams.get('destination'), '1 Main St, NC');
+    // Location-based NC defaults can start on Allocation while the three reported bottles are Listed.
+    app.getElement('listing-select').value = 'Allocation';
+    app.run('filterByListing()');
+    assert.match(app.getElement('empty-message').textContent, /High Point.*All Types/);
+    assert.equal(app.getElement('highpoint-products').childElementCount, 15);
+    app.getElement('listing-select').value = 'all';
+    app.run('filterByListing()');
+    app.run("toggleProduct('NC:17720')");
+    assert.equal(app.getElement('total-items').textContent, '44');
+    selectBoard(app, 'Durham');
+    assert.equal(app.getElement('total-items').textContent, '3');
+    assert.equal(app.getElement('highpoint-coverage').hidden, true);
+    assert.equal(app.getElement('durham-coverage').hidden, false);
+    selectBoard(app, 'Wake');
+    assert.equal(app.getElement('durham-coverage').hidden, true);
+    assert.equal(app.getElement('highpoint-coverage').hidden, true);
+    assert.deepEqual(calls, ['inventory-nc.json']);
+});
+
+test('High Point readings move to verification at 24 hours even alongside newer Wake reports', async () => {
+    const app = application(async () => response([ncRow('Wake', '17720', '1', { '@timestamp': '2026-12-29T16:33:32Z' })]));
+    embedHighPoint(app, highPointFixture());
+    app.run("Date.now = () => Date.parse('2026-12-29T16:33:32Z')");
+    await app.run('loadInventory()');
+    assert.equal(app.getElement('total-items').textContent, '100');
+    app.run("Date.now = () => Date.parse('2026-12-29T16:33:33Z')");
+    await app.run('loadInventory()');
+    assert.equal(app.getElement('total-items').textContent, '3');
+    assert.equal(app.getElement('other-counts').textContent, '97');
+    assert.match(app.getElement('coverage-counts').textContent, /High Point.*24 hours/);
+    selectBoard(app, 'High Point');
+    assert.equal(app.getElement('total-items').textContent, '97');
+    assert.equal(app.getElement('bottle-label').textContent, 'To verify:');
+    assert.equal(app.getElement('verify-stat').hidden, true);
+    assert.equal(app.run("allProducts['NC:17720'].other"), 44);
+    assert.equal(app.getElement('highpoint-products').querySelector('time').className, 'older-check');
+    assert.equal(app.run('storeDetails(stores[0]).querySelector(".quantity-check").querySelector("small").textContent'), 'Call ahead');
+    selectBoard(app, 'Wake');
+    assert.equal(app.getElement('coverage-counts').textContent, '');
+    assert.equal(app.getElement('verify-hint').hidden, true);
+});
+
+test('High Point keeps unmatched searches separate from zero stock and clears stale coverage on reload', async () => {
+    let fail = false;
+    const app = application(async () => {
+        if (fail) throw new Error('NC unavailable');
+        return response([]);
+    });
+    const { watch } = highPointFixture();
+    for (const check of watch) check.status = 'no_exact_match';
+    embedHighPoint(app, { watch, stock: [] });
+    await app.run('loadInventory()');
+    selectBoard(app, 'High Point');
+    assert.equal(app.getElement('board-filter').hidden, false);
+    assert.equal(app.getElement('stores-count').textContent, '0');
+    assert.equal(app.getElement('freshness-label').textContent, 'Last searched:');
+    assert.equal(app.getElement('highpoint-products').childElementCount, 15);
+    watch[0].status = 'out_of_stock';
+    app.getElement('highpoint-watch').textContent = JSON.stringify(watch);
+    await app.run('loadInventory()');
+    assert.equal(app.getElement('highpoint-products').querySelector('span').textContent, 'Zero stock reported');
+    assert.equal(app.getElement('freshness-label').textContent, 'Last checked:');
+    const local = new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short' });
+    assert.equal(app.getElement('last-updated').textContent, local.format(Date.parse(hpSearched)));
+    for (const [region, failed, visible] of [['NC', true, false], ['NC', false, true], ['VA', false, false], ['NC', false, true]]) {
+        fail = failed;
+        await app.run(`selectedRegion = '${region}'; loadInventory()`);
+        assert.equal(app.getElement('highpoint-coverage').hidden, !visible);
+        assert.equal(app.getElement('highpoint-products').childElementCount, visible ? 15 : 0);
+    }
+});
+
+test('a regional High Point report supersedes the saved report without mixing their watches', async () => {
+    const { watch, stock } = highPointFixture();
+    const newer = { ...stock[0], 'bt.quantity': 2, '@timestamp': '2026-12-28T17:20:22Z' };
+    const app = application(async () => response([newer]));
+    embedHighPoint(app, { watch, stock });
+    await app.run('loadInventory()');
+    assert.equal(app.getElement('total-items').textContent, '2');
+    assert.equal(app.getElement('highpoint-coverage').hidden, true);
+    assert.match(app.getElement('coverage-boards').textContent, /High Point covers a watchlist/);
+});
+
+test('malformed High Point snapshots leave Wake and Durham usable', async () => {
+    const { watch, stock } = highPointFixture();
+    const badChecks = [
+        watch.slice(1), [watch[1], ...watch.slice(1)], null,
+        ...[{ status: 'not_listed' }, { observedAt: 'invalid' }, { status: 'stocked' }].map(change => [
+            { ...watch[0], ...change }, ...watch.slice(1)
+        ])
+    ];
+    const badStock = [
+        [stock[0], ...stock], [], null, ...[
+            { 'bt.storeId': 'highpoint-store-4' }, { 'bt.county': 'Wake' }, { 'bt.board': 'Durham' },
+            { 'bt.storeurl': hpSource + '.example.com' }, { 'bt.productName': 'Different size' },
+            { 'bt.storeAddress': '' }, { 'bt.quantity': 0 }, { '@timestamp': hpSearched },
+            { 'bt.mixedUse': true }, { 'bt.sourceDate': '2026-12-12' }
+        ].map(change => [{ ...stock[0], ...change }, ...stock.slice(1)])
+    ];
+    for (const data of [...badChecks.map(rows => ({ watch: rows, stock })), ...badStock.map(rows => ({ watch, stock: rows }))]) {
+        const app = application(async () => response([ncRow('Wake', '00001', '1')]));
+        app.getElement('durham-watch').textContent = JSON.stringify([durhamCheck('00002', 'stocked')]);
+        app.getElement('nc-board-stock').textContent = JSON.stringify([ncRow('Durham', '00002', '1')]);
+        embedHighPoint(app, data);
+        await app.run('loadInventory()');
+        assert.equal(app.getElement('error').hidden, true);
+        assert.equal(app.getElement('total-items').textContent, '6');
+        assert.equal(app.getElement('highpoint-coverage').hidden, true);
+        assert.equal(app.getElement('durham-coverage').hidden, false);
+    }
+});

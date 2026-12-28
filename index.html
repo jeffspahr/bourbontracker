@@ -494,7 +494,7 @@
         #inventory-coverage p { margin: 0 0 8px; max-width: 85ch; }
         #inventory-coverage nav { display: flex; gap: 8px 18px; flex-wrap: wrap; padding-bottom: 10px; }
         #inventory-coverage a { color: #19557d; }
-        #durham-products {
+        .board-products {
             list-style: none;
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
@@ -502,10 +502,10 @@
             margin-bottom: 12px;
             overflow-wrap: anywhere;
         }
-        #durham-products li { padding-block: 6px; border-top: 1px solid #dae1e5; }
-        #durham-products strong { display: block; }
-        #durham-products time { color: #465b69; }
-        #durham-products .older-check { color: #88400b; }
+        .board-products li { padding-block: 6px; border-top: 1px solid #dae1e5; }
+        .board-products strong { display: block; }
+        .board-products time { color: #465b69; }
+        .board-products .older-check { color: #88400b; }
         .stock-note, .info-value.quantity-check, #store-list .stock-note { color: #88400b; }
         #verify-hint { color: #88400b; }
         .stock-note { display: block; font-size: 13px; margin-block: 5px; line-height: 1.4; }
@@ -940,7 +940,16 @@
             <section id="durham-coverage" hidden>
                 <p><strong>Durham watchlist only.</strong> No listing means stock is unknown.
                     Mixed-use counts can include bar orders. Times are local to you.</p>
-                <ul id="durham-products" aria-label="Durham product checks" tabindex="0"></ul>
+                <ul id="durham-products" class="board-products" aria-label="Durham product checks" tabindex="0"></ul>
+            </section>
+            <section id="highpoint-coverage" hidden>
+                <p><strong>High Point watchlist.</strong> Times show when we manually checked the public report, in your time zone.
+                    Counts may include reserved bottles. No exact match means stock is unknown.</p>
+                <nav aria-label="High Point inventory">
+                    <a href="https://highpointabc.com/pages/view-inventory" target="_blank" rel="noopener noreferrer">High Point report ↗</a>
+                    <a href="high-point-history.csv" download>Download High Point history</a>
+                </nav>
+                <ul id="highpoint-products" class="board-products" aria-label="High Point product checks" tabindex="0"></ul>
             </section>
             <p id="coverage-boards"></p>
             <p>Some stores also fill orders for bars and restaurants. New Hanover says weekly deliveries can affect counts. Check with the store before traveling.</p>
@@ -1022,6 +1031,8 @@
 
     <script type="application/json" id="durham-watch">[]</script>
     <script type="application/json" id="nc-board-stock">[]</script>
+    <script type="application/json" id="highpoint-watch">[]</script>
+    <script type="application/json" id="highpoint-stock">[]</script>
     <script>
         let map;
         let markers = [];
@@ -1029,7 +1040,6 @@
         let locationErrorTimer;
         let infoWindow;
         let allInventory = [];
-        let durhamWatch = [];
         let allProducts = Object.create(null);
         let pickerMatches = [];
         let selectedProducts = new Set();
@@ -1059,81 +1069,100 @@
             return JSON.stringify([item['bt.state'], boardName(item), item['bt.storeId']]);
         }
 
-        const durhamStatuses = {
+        const boardWatches = [
+            { name: 'Durham', id: 'durham', stockId: 'nc-board-stock', county: 'Durham', checks: [] },
+            { name: 'High Point', id: 'highpoint', stockId: 'highpoint-stock', county: 'Guilford', checks: [] }
+        ];
+        const watchStatuses = {
             stocked: 'Stock reported',
             not_listed: 'No listing found',
+            no_exact_match: 'No exact match',
             out_of_stock: 'Zero stock reported'
         };
+        const localCheckTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short' });
+        const highPointReport = /^https:\/\/highpointabc\.com\/pages\/view-inventory$/;
 
-        function readDurhamWatch(durhamRows) {
+        function readBoardWatch(board, stock) {
             let watch;
             try {
-                watch = JSON.parse(document.getElementById('durham-watch')?.textContent || '[]');
+                watch = JSON.parse(document.getElementById(board.id + '-watch')?.textContent || '[]');
             } catch {
                 return [];
             }
             if (!Array.isArray(watch) || !watch.length || watch.length > 24) return [];
-            const seen = new Set();
+            const highPoint = board.name === 'High Point';
+            if (highPoint && watch.length !== 15) return [];
+            const allowed = ['stocked', 'out_of_stock', highPoint ? 'no_exact_match' : 'not_listed'];
+            const checks = new Map();
             // Pages and stock may update separately. Never show a stale list that contradicts the report.
-            const stocked = new Set(durhamRows.map(row => row['bt.productId']));
+            const stocked = new Set(stock.map(row => row['bt.productId']));
             for (const row of watch) {
-                if (typeof row?.productId !== 'string' || !/^\d{5}$/.test(row.productId) || seen.has(row.productId) ||
+                if (typeof row?.productId !== 'string' || !/^\d{5}$/.test(row.productId) || checks.has(row.productId) ||
                     typeof row.productName !== 'string' || !row.productName.trim() ||
                     typeof row.observedAt !== 'string' || !Number.isFinite(Date.parse(row.observedAt)) ||
-                    typeof row.status !== 'string' || !Object.hasOwn(durhamStatuses, row.status) ||
+                    !allowed.includes(row.status) ||
                     stocked.has(row.productId) !== (row.status === 'stocked')) {
                     return [];
                 }
-                seen.add(row.productId);
+                checks.set(row.productId, row);
                 stocked.delete(row.productId);
             }
             if (stocked.size) return [];
+            if (highPoint) {
+                for (const row of stock) {
+                    const check = checks.get(row['bt.productId']);
+                    if (check.productName !== row['bt.productName'] || check.observedAt !== row['@timestamp']) return [];
+                }
+            }
             return watch.sort((a, b) => Number(b.status === 'stocked') - Number(a.status === 'stocked'));
         }
 
-        function loadDurhamBoard(ncRows) {
-            // A regional report containing Durham takes precedence over the entire embedded board.
-            const fetched = ncRows.filter(row => boardName(row) === 'Durham');
-            if (fetched.length) {
-                durhamWatch = readDurhamWatch(fetched);
-                return;
-            }
+        function loadBoardWatch(board, ncRows) {
+            // If the region already includes this board, never add a second copy from Pages.
+            const fetched = ncRows.filter(row => boardName(row) === board.name);
+            if (fetched.length) return readBoardWatch(board, fetched);
 
             let extra;
             try {
-                const data = document.getElementById('nc-board-stock')?.textContent || '[]';
+                const data = document.getElementById(board.stockId)?.textContent || '[]';
                 extra = validateInventory('NC', JSON.parse(data));
             } catch {
-                return; // Invalid optional board data must leave the regional report usable.
+                return []; // Invalid optional board data must leave the regional report usable.
             }
             const seen = new Set();
             for (const row of extra) {
-                if (boardName(row) !== 'Durham' || (row['bt.county'] && row['bt.county'] !== 'Durham')) return;
+                if (boardName(row) !== board.name || (row['bt.county'] && row['bt.county'] !== board.county)) return [];
+                if (board.name === 'High Point' && (row['bt.county'] !== board.county ||
+                    !/^highpoint-store-[1235678]$/.test(row['bt.storeId']) || !row['bt.storeAddress']?.trim() ||
+                    typeof row['bt.storeurl'] !== 'string' || !highPointReport.test(row['bt.storeurl']) ||
+                    row['bt.mixedUse'] || row['bt.sourceDate'])) return [];
                 const key = JSON.stringify([row['bt.productId'], row['bt.storeId']]);
-                if (seen.has(key)) return;
+                if (seen.has(key)) return [];
                 seen.add(key);
             }
-            durhamWatch = readDurhamWatch(extra);
-            if (durhamWatch.length && extra.length) allInventory = allInventory.concat(extra);
+            const checks = readBoardWatch(board, extra);
+            if (checks.length && extra.length) allInventory = allInventory.concat(extra);
+            return checks;
         }
 
-        function renderDurhamWatch() {
-            const list = document.getElementById('durham-products');
+        function renderBoardWatch(board) {
+            const list = document.getElementById(board.id + '-products');
             list.replaceChildren();
-            document.getElementById('durham-coverage').hidden = !durhamWatch.length;
-            if (!durhamWatch.length) return;
-            const local = new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short' });
-            for (const product of durhamWatch) {
+            for (const product of board.checks) {
                 const item = document.createElement('li');
                 const name = document.createElement('strong');
                 name.textContent = `${product.productName} · ${product.productId}`;
                 const status = document.createElement('span');
-                status.textContent = durhamStatuses[product.status];
+                status.textContent = watchStatuses[product.status];
                 const time = document.createElement('time');
                 time.dateTime = product.observedAt;
                 const checked = Date.parse(product.observedAt);
-                time.textContent = ` · Checked ${local.format(checked)}`;
-                if (Date.now() - checked > 48 * 60 * 60 * 1000) {
+                const action = product.status === 'no_exact_match' ? 'Searched' : 'Checked';
+                time.textContent = ` · ${action} ${localCheckTime.format(checked)}`;
+                if (board.name === 'High Point' && product.status !== 'no_exact_match' && needsTimeCheck(checked, 24)) {
+                    time.className = 'older-check';
+                    time.textContent += ' (verify before visiting)';
+                } else if (board.name === 'Durham' && Date.now() - checked > 48 * 60 * 60 * 1000) {
                     time.className = 'older-check';
                     time.textContent += ' (over 2 days ago)';
                 }
@@ -1145,8 +1174,10 @@
         function configureBoards(ncLoaded) {
             const ncRows = allInventory.filter(item => item['bt.state'] === 'NC');
             const names = new Set(ncRows.map(boardName).filter(Boolean));
-            if (durhamWatch.length) names.add('Durham');
-            renderDurhamWatch();
+            for (const board of boardWatches) {
+                if (board.checks.length) names.add(board.name);
+                renderBoardWatch(board);
+            }
             const boards = [...names].sort();
             const select = document.getElementById('board-select');
             select.replaceChildren();
@@ -1161,13 +1192,15 @@
             if (selectedRegion !== 'NC') selectedBoard = 'all';
             select.value = selectedBoard;
             document.getElementById('board-filter').hidden = selectedRegion !== 'NC' ||
-                (boards.length < 2 && selectedBoard === 'all' && !durhamWatch.length);
+                (boards.length < 2 && selectedBoard === 'all' && !boardWatches.some(board => board.checks.length));
             updateRegionLabels();
             updateListingVisibility(selectedRegion);
             if (!ncLoaded) return;
             const coverage = boards.length ? [`Reporting boards · ${boards.join(', ')}.`] : ['No NC stores currently reported.'];
             if (boards.includes('Wake')) coverage.push('Wake checks the state catalog.');
-            if (boards.includes('Durham') && !durhamWatch.length) coverage.push('Durham covers a watchlist of selected bottles.');
+            for (const board of boardWatches) {
+                if (names.has(board.name) && !board.checks.length) coverage.push(board.name + ' covers a watchlist of selected bottles.');
+            }
             if (boards.includes('New Hanover')) coverage.push('New Hanover uses imported records.');
             document.getElementById('coverage-boards').textContent = coverage.join(' ');
         }
@@ -1177,14 +1210,15 @@
         });
 
         // Use the same threshold for the dated-report notice and individual counts.
-        function virginiaNeedsCheck(timestamp, now = Date.now()) {
-            return !Number.isFinite(timestamp) || timestamp > now || now - timestamp >= 12 * 60 * 60 * 1000;
+        function needsTimeCheck(timestamp, hours, now = Date.now()) {
+            return !Number.isFinite(timestamp) || timestamp > now || now - timestamp >= hours * 60 * 60 * 1000;
         }
 
         // A count can have several caveats. Count it only once.
         function needsConfirmation(item) {
             if (item['bt.mixedUse'] === true) return true;
-            if (item['bt.state'] === 'VA' && virginiaNeedsCheck(Date.parse(item['@timestamp']))) return true;
+            if (item['bt.state'] === 'VA' && needsTimeCheck(Date.parse(item['@timestamp']), 12)) return true;
+            if (item['bt.board'] === 'High Point' && needsTimeCheck(Date.parse(item['@timestamp']), 24)) return true;
             const source = item['bt.sourceDate'];
             if (!source) return false;
             // Compare calendar dates so the viewer's time zone and DST cannot shift the boundary.
@@ -1421,8 +1455,10 @@
             document.getElementById('partial-results').hidden = true;
             document.getElementById('board-filter').hidden = true;
             document.getElementById('coverage-boards').textContent = '';
-            durhamWatch = [];
-            renderDurhamWatch();
+            for (const board of boardWatches) {
+                board.checks = [];
+                renderBoardWatch(board);
+            }
             updateListingVisibility(selectedRegion);
             document.getElementById('product-summary').textContent = 'Loading products…';
             document.getElementById('product-search').placeholder = 'Loading products…';
@@ -1454,7 +1490,9 @@
 
                 allInventory = available.flatMap(result => result.value);
                 const nc = results[regions.indexOf('NC')];
-                if (nc?.status === 'fulfilled') loadDurhamBoard(nc.value);
+                if (nc?.status === 'fulfilled') {
+                    for (const board of boardWatches) board.checks = loadBoardWatch(board, nc.value);
+                }
                 configureBoards(nc?.status === 'fulfilled');
                 populateProductSelector();
                 updateFreshness();
@@ -2004,9 +2042,17 @@
             document.getElementById('nc-coverage').hidden = region !== 'NC' && region !== 'all';
             document.getElementById('va-coverage').hidden = region !== 'VA' && region !== 'all';
             const titles = { NC: 'NC coverage & other boards', VA: 'Virginia coverage & releases' };
-            if (durhamWatch.length && (selectedBoard === 'all' || selectedBoard === 'Durham')) {
-                const stocked = durhamWatch.filter(row => row.status === 'stocked').length;
-                titles.NC = `Durham · ${durhamWatch.length} watched · ${stocked} reporting stock`;
+            const visible = boardWatches.filter(board => board.checks.length &&
+                (selectedBoard === 'all' || selectedBoard === board.name));
+            for (const board of boardWatches) {
+                document.getElementById(board.id + '-coverage').hidden = !visible.includes(board);
+            }
+            if (visible.length === 1) {
+                const { name, checks } = visible[0];
+                const stocked = checks.filter(row => row.status === 'stocked').length;
+                titles.NC = `${name} · ${checks.length} watched · ${stocked} reporting stock`;
+            } else if (visible.length > 1) {
+                titles.NC = visible.map(board => board.name).join(' & ') + ' watchlists';
             }
             document.getElementById('coverage-title').textContent = titles[region] || 'Inventory coverage & releases';
         }
@@ -2050,6 +2096,9 @@
                 } else if (selectedListing === 'value' && !listingInventory.length) {
                     document.getElementById('empty-message').textContent =
                         'No picks have a reported price within our Best Value limits. Try All Types for bottles without prices.';
+                } else if (selectedBoard !== 'all' && selectedListing !== 'all' && boardInventory().length) {
+                    document.getElementById('empty-message').textContent =
+                        `No ${selectedBoard} reports match this filter. Choose All Types to see the other bottles.`;
                 }
                 document.getElementById('reset-filters').hidden = !canReset;
             }
@@ -2393,6 +2442,7 @@
                 Virginia: [/^https:\/\/(?:www\.)?abc\.virginia\.gov\//i, 'View Virginia ABC store ↗'],
                 Wake: [/^https:\/\/(?:www\.)?wakeabc\.com\//i, 'Search Wake ABC ↗'],
                 Durham: [/^https:\/\/www\.durhamabc\.com\/stores\/\d+$/i, 'View Durham ABC store ↗'],
+                'High Point': [highPointReport, 'View High Point inventory ↗'],
                 'New Hanover': [/^https:\/\/nh\.abcgo\.app\/$/i, 'Search New Hanover ABC ↗']
             };
             if (Object.hasOwn(links, source) && typeof url === 'string' && links[source][0].test(url)) {
@@ -2409,6 +2459,11 @@
                 const note = document.createElement('p');
                 note.className = 'stock-note';
                 note.textContent = 'Mixed-use store. Counts may include orders for bars and restaurants.';
+                content.appendChild(note);
+            } else if (board === 'High Point') {
+                const note = document.createElement('p');
+                note.className = 'stock-note';
+                note.textContent = 'Manually checked public report. Counts may include reserved bottles.';
                 content.appendChild(note);
             }
 
@@ -2444,6 +2499,12 @@
                     if (item['bt.sourceDate']) {
                         const date = document.createElement('small');
                         date.textContent = `Board record dated ${item['bt.sourceDate']}`;
+                        label.appendChild(date);
+                    } else if (board === 'High Point') {
+                        const checked = Date.parse(item['@timestamp']);
+                        const date = document.createElement('small');
+                        date.textContent = Number.isFinite(checked) && checked <= Date.now()
+                            ? 'Checked ' + localCheckTime.format(checked) : 'Check time unavailable';
                         label.appendChild(date);
                     }
                     if (item['bt.state'] === 'NC' && boardName(item) === 'Wake') {
@@ -2495,28 +2556,31 @@
             let totalItems = 0;
             let other = 0;
             let datedVirginia = 0;
+            let datedHighPoint = 0;
             for (const item of inventory) {
                 if (needsConfirmation(item)) {
                     other += item['bt.quantity'];
                     if (item['bt.state'] === 'VA') datedVirginia += item['bt.quantity'];
+                    else if (item['bt.board'] === 'High Point') datedHighPoint += item['bt.quantity'];
                 } else totalItems += item['bt.quantity'];
             }
-            const savedVAOnly = datedVirginia > 0 && !totalItems && other === datedVirginia;
-            document.getElementById('bottle-label').textContent = savedVAOnly ? 'To verify:' : other ? 'Retail:' : 'Bottles:';
-            document.getElementById('verify-stat').hidden = !other || savedVAOnly;
+            const datedOnly = other > 0 && !totalItems && other === datedVirginia + datedHighPoint;
+            document.getElementById('bottle-label').textContent = datedOnly ? 'To verify:' : other ? 'Retail:' : 'Bottles:';
+            document.getElementById('verify-stat').hidden = !other || datedOnly;
             document.getElementById('verify-hint').hidden = !other;
             document.getElementById('other-counts').textContent = other.toLocaleString();
             const note = document.getElementById('coverage-counts');
             note.hidden = !other;
             const reasons = [];
             if (datedVirginia) reasons.push('Virginia counts that are at least 12 hours old or lack a valid check time need confirmation.');
-            if (other > datedVirginia) {
+            if (datedHighPoint) reasons.push('High Point counts need confirmation after 24 hours or if the check time is missing.');
+            if (other > datedVirginia + datedHighPoint) {
                 reasons.push('The retail count excludes bottles at mixed-use stores and records dated more than a week ago.');
             }
             note.textContent = reasons.join(' ');
             const uniqueProducts = new Set(inventory.map(productKey)).size;
             const uniqueStores = new Set(inventory.map(storeKey)).size;
-            document.getElementById('total-items').textContent = (savedVAOnly ? other : totalItems).toLocaleString();
+            document.getElementById('total-items').textContent = (datedOnly ? other : totalItems).toLocaleString();
             document.getElementById('unique-products').textContent = uniqueProducts.toLocaleString();
             document.getElementById('stores-count').textContent = uniqueStores.toLocaleString();
         }
@@ -2524,13 +2588,19 @@
         function updateFreshness() {
             // Freshness describes the loaded data even when the current filters match nothing.
             const now = Date.now();
-            const local = new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short' });
             let latestRecord = '';
             let latestTimestamp = -Infinity;
+            let latestSearch = -Infinity;
             let hasVirginia = false;
             let latestVirginia = -Infinity;
-            if (selectedBoard === 'Durham' || selectedBoard === 'all') {
-                for (const check of durhamWatch) latestTimestamp = Math.max(latestTimestamp, Date.parse(check.observedAt));
+            for (const board of boardWatches) {
+                if (selectedBoard !== 'all' && board.name !== selectedBoard) continue;
+                for (const check of board.checks) {
+                    const at = Date.parse(check.observedAt);
+                    if (at > now) continue;
+                    if (check.status === 'no_exact_match') latestSearch = Math.max(latestSearch, at);
+                    else latestTimestamp = Math.max(latestTimestamp, at);
+                }
             }
             for (const item of boardInventory()) {
                 const virginia = item['bt.state'] === 'VA';
@@ -2546,18 +2616,19 @@
                 latestTimestamp = Math.max(latestTimestamp, timestamp);
                 if (virginia) latestVirginia = Math.max(latestVirginia, timestamp);
             }
+            // A search without an exact match cannot make a prior stock reading look current.
             const checked = Number.isFinite(latestTimestamp);
-            document.getElementById('freshness-label').textContent = !checked && latestRecord ? 'Latest record:'
-                : selectedRegion === 'all' ? 'Latest check:' : 'Last checked:';
-            document.getElementById('last-updated').textContent = checked
-                ? local.format(latestTimestamp)
-                : latestRecord || 'Not available';
+            const searched = !checked && !latestRecord && Number.isFinite(latestSearch);
+            document.getElementById('freshness-label').textContent = searched ? 'Last searched:'
+                : !checked && latestRecord ? 'Latest record:' : selectedRegion === 'all' ? 'Latest check:' : 'Last checked:';
+            document.getElementById('last-updated').textContent = searched ? localCheckTime.format(latestSearch)
+                : checked ? localCheckTime.format(latestTimestamp) : latestRecord || 'Not available';
 
             // A newer NC scan must never make the retained Virginia report look current.
             const note = document.getElementById('va-stock-notice');
-            note.hidden = !hasVirginia || !virginiaNeedsCheck(latestVirginia, now);
+            note.hidden = !hasVirginia || !needsTimeCheck(latestVirginia, 12, now);
             note.textContent = note.hidden ? '' : Number.isFinite(latestVirginia)
-                ? `Virginia stock was last checked ${local.format(latestVirginia)}. Call before visiting.`
+                ? `Virginia stock was last checked ${localCheckTime.format(latestVirginia)}. Call before visiting.`
                 : 'Virginia check time unavailable. Call before visiting.';
         }
 
