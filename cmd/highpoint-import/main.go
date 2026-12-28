@@ -1,5 +1,6 @@
-// Command highpoint-import converts saved High Point stock report rows into
-// dated local history. The CSV files are the source of truth. No polling.
+// Command highpoint-import converts saved High Point report rows into dated
+// history. Watch mode can rebuild publication files from that history alone.
+// Neither mode contacts an inventory provider.
 package main
 
 import (
@@ -26,14 +27,17 @@ const source = "https://highpointabc.com/pages/view-inventory"
 
 // The report uses street labels, not consecutive store numbers. The missing
 // #4 is intentional. See docs/nc-boards.md for the directory and crosswalk.
-var stores = []struct{ heading, id string }{
-	{"Wendover Ave", "highpoint-store-1"},
-	{"Fairfield Rd", "highpoint-store-2"},
-	{"Parris Ave", "highpoint-store-3"},
-	{"Gate City Blvd", "highpoint-store-5"},
-	{"English Rd", "highpoint-store-6"},
-	{"Skeet Club Rd", "highpoint-store-7"},
-	{"Brookridge Lane", "highpoint-store-8"},
+var stores = []struct {
+	heading, id, address string
+	lat, lon             float64
+}{
+	{"Wendover Ave", "highpoint-store-1", "4835 W. Wendover Ave, Suite 147, Jamestown, NC", 36.044088, -79.925145},
+	{"Fairfield Rd", "highpoint-store-2", "201 W. Fairfield Rd, High Point, NC", 35.923241, -79.985715},
+	{"Parris Ave", "highpoint-store-3", "242 E. Parris Ave, High Point, NC", 35.985723, -80.018141},
+	{"Gate City Blvd", "highpoint-store-5", "6023-A West Gate City Blvd, Greensboro, NC", 36.001740, -79.905352},
+	{"English Rd", "highpoint-store-6", "2806 English Rd, High Point, NC", 35.930594, -80.041262},
+	{"Skeet Club Rd", "highpoint-store-7", "1583 Skeet Club Rd, High Point, NC", 36.032559, -79.970480},
+	{"Brookridge Lane", "highpoint-store-8", "3318 Brookridge Lane, High Point, NC", 36.004534, -80.036980},
 }
 
 type reading struct {
@@ -41,22 +45,40 @@ type reading struct {
 	Source         string `json:"source"`
 	SalesChannel   string `json:"salesChannel"`
 	CatalogMatched bool   `json:"catalogMatched"`
+	SearchMethod   string `json:"searchMethod,omitempty"`
 }
 
 func main() {
 	catalog := flag.String("nc-products", "nc-products.json", "Path to the NC catalog")
 	dir := flag.String("out-dir", "", "Existing directory for high-point-history.jsonl")
+	watch := flag.String("watch-file", "", "Path to the shared 15-code NC watchlist. Omit the new CSV to rebuild saved results.")
 	flag.Parse()
-	if *dir == "" || flag.NArg() == 0 {
-		log.Fatal("usage: highpoint-import -out-dir DIR [-nc-products FILE] CAPTURE.csv ...")
+	if *dir == "" || (*watch == "" && flag.NArg() == 0) || (*watch != "" && flag.NArg() > 1) {
+		log.Fatal("usage: highpoint-import -out-dir DIR [-nc-products FILE] {-watch-file FILE [NEW.csv] | CAPTURE.csv ...}")
 	}
-	products, err := nc.ReadCatalog(*catalog)
+	var products map[string]nc.Product
+	var err error
+	if flag.NArg() > 0 {
+		products, err = nc.ReadCatalog(*catalog)
+		if err != nil {
+			log.Fatal(err)
+		}
+	}
+	if *watch != "" {
+		err = updateWatch(*watch, flag.Arg(0), *dir, products, time.Now())
+	} else {
+		err = convert(flag.Args(), *dir, products, time.Now())
+	}
 	if err != nil {
 		log.Fatal(err)
 	}
-	if err := convert(flag.Args(), *dir, products, time.Now()); err != nil {
-		log.Fatal(err)
+}
+
+func compareReadings(a, b reading) int {
+	if d := a.ObservedAt.Compare(b.ObservedAt); d != 0 {
+		return d
 	}
+	return strings.Compare(a.ProductID, b.ProductID)
 }
 
 func convert(files []string, dir string, products map[string]nc.Product, now time.Time) error {
@@ -73,12 +95,7 @@ func convert(files []string, dir string, products map[string]nc.Product, now tim
 		}
 		rows = append(rows, part...)
 	}
-	slices.SortFunc(rows, func(a, b reading) int {
-		if d := a.ObservedAt.Compare(b.ObservedAt); d != 0 {
-			return d
-		}
-		return strings.Compare(a.ProductID, b.ProductID)
-	})
+	slices.SortFunc(rows, compareReadings)
 	var data bytes.Buffer
 	enc := json.NewEncoder(&data)
 	// Even codes missing from the catalog need a stable identity across captures.
@@ -116,6 +133,10 @@ var (
 )
 
 func read(input io.Reader, products map[string]nc.Product, now time.Time) ([]reading, error) {
+	return readCSV(input, products, now, false)
+}
+
+func readCSV(input io.Reader, products map[string]nc.Product, now time.Time, watch bool) ([]reading, error) {
 	reader := csv.NewReader(input)
 	header, err := reader.Read()
 	if err != nil {
@@ -125,6 +146,12 @@ func read(input io.Reader, products map[string]nc.Product, now time.Time) ([]rea
 	expected := []string{"observed_at", "NC Code", "Description", "Bottle Size (L)", "Retail Price"}
 	for _, store := range stores {
 		expected = append(expected, store.heading)
+	}
+	if watch {
+		if header[len(header)-1] != "result" {
+			return nil, fmt.Errorf("watch capture requires a final result column")
+		}
+		expected = append(expected, "result")
 	}
 	columns := make(map[string]int)
 	for i, name := range header {
@@ -150,7 +177,21 @@ func read(input io.Reader, products map[string]nc.Product, now time.Time) ([]rea
 		}
 		line, _ := reader.FieldPos(0)
 		get := func(key string) string { return strings.TrimSpace(fields[columns[key]]) }
-		row, err := parse(get, products, now)
+		result := "reported"
+		if watch {
+			if product, ok := products[get("NC Code")]; !ok || strings.TrimSpace(product.Size) == "" {
+				return nil, fmt.Errorf("row %d: missing catalog product or size for %q", line, get("NC Code"))
+			}
+			result = get("result")
+			if result != "reported" {
+				for _, name := range expected[2 : len(expected)-1] {
+					if fields[columns[name]] != "" {
+						return nil, fmt.Errorf("row %d: unexpected value for %s without a reported row", line, name)
+					}
+				}
+			}
+		}
+		row, err := parse(get, result, products, now)
 		if err != nil {
 			return nil, fmt.Errorf("row %d: %w", line, err)
 		}
@@ -162,32 +203,45 @@ func read(input io.Reader, products map[string]nc.Product, now time.Time) ([]rea
 	return rows, nil
 }
 
-func parse(get func(string) string, products map[string]nc.Product, now time.Time) (reading, error) {
+func parse(get func(string) string, result string, products map[string]nc.Product, now time.Time) (reading, error) {
 	when, err := time.Parse(time.RFC3339, get("observed_at"))
 	if err != nil || when.IsZero() || when.After(now) {
 		return reading{}, fmt.Errorf("invalid or future observation time")
 	}
 	code, name, size := get("NC Code"), get("Description"), get("Bottle Size (L)")
-	price := tracker.ParsePriceCents(get("Retail Price"))
-	if !codePattern.MatchString(code) || name == "" || price == 0 ||
-		!sizePattern.MatchString(size) || size == "0.000" {
-		return reading{}, fmt.Errorf("invalid product, bottle size or price")
+	if !codePattern.MatchString(code) {
+		return reading{}, fmt.Errorf("invalid NC code")
 	}
-
-	product := nc.Product{NCCode: code, BrandName: name, Size: size + "L"}
 	entry, matched := products[code]
-	if matched && !strings.EqualFold(product.DisplayName(), entry.DisplayName()) {
-		return reading{}, fmt.Errorf("description or size disagrees with catalog for %s", code)
-	}
-	// Keep absent codes as report evidence, without assigning a listing or
-	// interpreting them as another product of the same brand.
 	r := reading{
 		Observation: nc.Observation{
 			Board: "High Point", ObservedAt: when.UTC(), ProductID: code,
-			ProductName: product.DisplayName(), Listing: entry.ListingType,
-			PriceCents: price, Status: "out_of_stock",
+			Listing: entry.ListingType,
 		},
 		Source: source, SalesChannel: "unspecified", CatalogMatched: matched,
+	}
+	switch result {
+	case "no_match", "description_miss":
+		r.ProductName = entry.DisplayName()
+		r.Status = "no_exact_match"
+		r.SearchMethod = "code"
+		if result == "description_miss" {
+			r.SearchMethod = "description"
+		}
+		return r, nil
+	case "reported":
+		r.Status = "out_of_stock"
+	default:
+		return reading{}, fmt.Errorf("unknown capture result %q", result)
+	}
+	r.PriceCents = tracker.ParsePriceCents(get("Retail Price"))
+	if name == "" || r.PriceCents == 0 || !sizePattern.MatchString(size) || size == "0.000" {
+		return reading{}, fmt.Errorf("invalid product, bottle size or price")
+	}
+	product := nc.Product{NCCode: code, BrandName: name, Size: size + "L"}
+	r.ProductName = product.DisplayName()
+	if matched && !strings.EqualFold(r.ProductName, entry.DisplayName()) {
+		return reading{}, fmt.Errorf("description or size disagrees with catalog for %s", code)
 	}
 	for _, store := range stores {
 		n, err := strconv.ParseUint(get(store.heading), 10, 31)
