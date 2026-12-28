@@ -105,6 +105,8 @@ A store key combines state, board and store ID. Older Wake rows use the county a
 
 [Durham](pkg/nc/durham) validates a five-digit PLU against a store table and board totals. [New Hanover](pkg/nc/newhanover) validates authorized local search and detail records. Within one CLI call, live boards share a catalog and run in parallel. Cancellation stops further work if any board fails. Each board owns its own stock and empty checks. The final NC file contains only the selected boards and products.
 
+[High Point](cmd/highpoint-import) imports manually observed report rows into a dated ledger. The [release workflow](docs/nc-boards.md#verify-and-publish) keeps that ledger, its latest 15 checks and its positive store counts together in the numbered inventory artifact. Pages verifies both views against the ledger before embedding them and exporting the store history. This path makes no provider requests.
+
 ## Running Trackers
 
 ### Command Line Flags

@@ -183,6 +183,7 @@ python3 -B dict2json.py > products.json.tmp && mv products.json.tmp products.jso
 ### Additional NC boards
 
 - **Durham** supports an opt-in watchlist of up to 24 five-digit NC product codes and ten store locations. The default list covers 15 products.
+- **High Point** uses the same 15 default codes. The [website watchlist and CSV history](docs/nc-boards.md#high-point-stock-reports) use manual readings of seven store counts. Scheduled releases preserve the original check times.
 - **New Hanover** accepts authorized local exports through `-newhanover-dir`. Automated requests stopped after HTTP 403.
 - [Other board searches and shipment references](docs/nc-boards.md) stay separate from reported retail inventory.
 
