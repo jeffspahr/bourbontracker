@@ -3,6 +3,7 @@ const { lstatSync, readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { gzipSync, gunzipSync } = require('node:zlib');
 const readDurham = require('./embed-watch.cjs');
+const productIndex = require('./product-index.cjs');
 
 function sha256(bytes) {
     return createHash('sha256').update(bytes).digest('hex');
@@ -120,12 +121,30 @@ module.exports = async function publishStock({
     }
 
     const hashes = {};
+    const lookups = [];
     for (const { region, path, name } of files) {
-        hashes[region] = await upload(name, readFileSync(path));
+        const bytes = readFileSync(path);
+        hashes[region] = await upload(name, bytes);
+        lookups.push([region, () => JSON.parse(bytes)]);
     }
-    if (durham) await upload('inventory-durham.json', durham);
+    if (durham) {
+        await upload('inventory-durham.json', durham);
+        lookups.push(['durham', () => JSON.parse(durham).stock]);
+    }
+
+    // The chat lookup is optional. Publish the reports even if it fails, then fail the job.
+    let lookupError;
+    try {
+        for (const [region, rows] of lookups) {
+            const body = Buffer.from(productIndex(rows()));
+            await send('PUT', `products-${region}.txt`, body, { 'Content-Type': 'text/plain', 'X-Content-SHA256': sha256(body) });
+        }
+    } catch (error) {
+        lookupError = error;
+    }
     // A retry can add Durham to the same run without changing either original digest.
     await send('POST', 'commit', JSON.stringify(hashes));
+    if (lookupError) throw lookupError;
 };
 
 // Validate the same optional board before the refresh becomes a published candidate.
