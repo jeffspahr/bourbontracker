@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Copy icons on bottle and store lists for pasting into a chat
+
 ## [2.0.0] - 2024-12-14
 
 ### Added

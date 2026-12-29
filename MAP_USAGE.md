@@ -35,6 +35,8 @@ The store list works without a Maps key. For an interactive map, enable the Maps
 3. Choose **Done** to close the picker. Remove individual selections with the × button. For a large selection, choose **Show all** to reveal the individual controls. **Clear** removes the product selection and search text.
 4. Open a map marker or choose **Store list** and expand a store. Choose **Show more products** for the next 50 rows. The Wake ABC link opens the county search page where you can enter the displayed code.
 
+The copy icon on the store list, an open store, the product picker, the Durham and High Point watchlists and **My Wake checks** copies that list as plain text to paste into a chat. The store list names each bottle once your filters narrow it to 50 products or fewer. Before that it gives each store’s totals.
+
 Typing narrows the picker. Checking products changes the results. A new region or listing keeps compatible selections. On a keyboard, Down Arrow enters the results, arrows move between them, Home and End jump to the first and last match, Space toggles a selection, and Escape closes the picker.
 
 The bottle, product and store counts reflect the current filters. The timestamp shows the newest observation in the loaded inventory. Individual products can be older because the tracker caches listed stock. Reload the page after publishing new files.

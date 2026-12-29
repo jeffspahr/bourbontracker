@@ -355,6 +355,24 @@
             background: #e2e9ed;
         }
 
+        .copy-list {
+            display: inline-grid;
+            place-items: center;
+            flex: none;
+            width: 44px;
+            height: 44px;
+            border: 0;
+            border-radius: 6px;
+            background: none;
+            color: #19557d;
+            cursor: pointer;
+        }
+        .copy-list:hover { background: #e2e9ed; }
+        .list-tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+        #store-tools { max-width: 920px; margin: 0 auto; padding: 4px var(--page-padding) 0; }
+        #store-tools[hidden] { display: none; }
+        #store-tools + #store-list { padding-top: 0; }
+
         #map {
             position: absolute;
             inset: 0;
@@ -811,7 +829,8 @@
             font-weight: 600;
             white-space: nowrap;
         }
-        #product-picker .dropdown-header-text { margin-right: auto; }
+        .dropdown-header-text { margin-right: auto; }
+        .copy-list:disabled { opacity: .4; cursor: default; }
         #product-picker .product-option { padding: 10px 6px; }
         @container (max-height: 260px) {
             .picker-bar { padding: 0; }
@@ -940,6 +959,7 @@
             <section id="durham-coverage" hidden>
                 <p><strong>Durham watchlist only.</strong> No listing means stock is unknown.
                     Mixed-use counts can include bar orders. Times are local to you.</p>
+                <div id="durham-tools" class="list-tools"></div>
                 <ul id="durham-products" class="board-products" aria-label="Durham product checks" tabindex="0"></ul>
             </section>
             <section id="highpoint-coverage" hidden>
@@ -949,6 +969,7 @@
                     <a href="https://highpointabc.com/pages/view-inventory" target="_blank" rel="noopener noreferrer">High Point report ↗</a>
                     <a href="high-point-history.csv" download>Download High Point history</a>
                 </nav>
+                <div id="highpoint-tools" class="list-tools"></div>
                 <ul id="highpoint-products" class="board-products" aria-label="High Point product checks" tabindex="0"></ul>
             </section>
             <p id="coverage-boards"></p>
@@ -979,7 +1000,7 @@
         <p id="shelf-error" role="alert"></p>
         <details id="shelf-history">
             <summary>My Wake checks</summary>
-            <p id="shelf-summary"></p>
+            <div class="list-tools"><p id="shelf-summary"></p><span id="shelf-tools"></span></div>
             <ol id="shelf-log"></ol>
         </details>
         <p>Only in this browser · Last 200 checks · ABC counts stay unchanged.</p>
@@ -1016,6 +1037,7 @@
         </div>
     </div>
     <main id="map-container" aria-label="Inventory results" tabindex="-1">
+        <div id="store-tools" class="list-tools" hidden></div>
         <div id="store-list" hidden></div>
         <div id="map"></div>
         <div id="loading" class="map-message" role="status">Loading inventory…</div>
@@ -1169,6 +1191,13 @@
                 item.append(name, status, time);
                 list.appendChild(item);
             }
+            const tools = document.getElementById(board.id + '-tools');
+            tools.replaceChildren();
+            if (!board.checks.length) return;
+            const heading = document.createElement('span');
+            heading.textContent = `${board.checks.length} product${board.checks.length === 1 ? '' : 's'} checked`;
+            tools.append(heading, copyButton(`${board.name} watchlist`, () => board.checks.map(product =>
+                `${product.productName}, ${watchStatuses[product.status]}, NC #${product.productId}, ${localCheckTime.format(Date.parse(product.observedAt))}`)));
         }
 
         function configureBoards(ncLoaded) {
@@ -1215,6 +1244,42 @@
         }
 
         // A count can have several caveats. Count it only once.
+        // Build the text on click. A store or a search can hold thousands of rows.
+        function copyButton(title, rows) {
+            const icon = path => `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
+            const button = document.createElement('button');
+            let timer;
+            function show(label, path) {
+                button.innerHTML = icon(path);
+                button.title = label;
+                button.setAttribute('aria-label', label);
+            }
+            const reset = () => show('Copy list', '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>');
+            button.type = 'button';
+            button.className = 'copy-list';
+            button.setAttribute('aria-live', 'polite');
+            button.onclick = async () => {
+                try {
+                    await navigator.clipboard.writeText([title, ...rows().map(row => '- ' + row)].join('\n'));
+                    show('List copied', '<path d="M4 12l6 6L20 6"/>');
+                } catch {
+                    show('Couldn’t copy. Check browser permissions', '<path d="M12 4v10m0 5v1"/>');
+                }
+                clearTimeout(timer);
+                timer = setTimeout(reset, 2000);
+            };
+            reset();
+            return button;
+        }
+
+        function copiedItem(item) {
+            const month = item['bt.priceMonth'];
+            const price = retailPrice(item['bt.priceCents'], month);
+            return [item['bt.productName'], price && month ? `${price} (${month})` : price,
+                `×${item['bt.quantity']}${needsConfirmation(item) ? ' to verify' : ''}`,
+                `${item['bt.state']} #${item['bt.productId']}`].filter(Boolean).join(', ');
+        }
+
         function needsConfirmation(item) {
             if (item['bt.mixedUse'] === true) return true;
             if (item['bt.state'] === 'VA' && needsTimeCheck(Date.parse(item['@timestamp']), 12)) return true;
@@ -1830,6 +1895,10 @@
             headerText.textContent = selectionStatus(pickerMatches.length);
 
             header.appendChild(headerText);
+            const copy = copyButton('Cask Watch products', () => pickerMatches.map(([, info]) =>
+                [info.name, retailPrice(info.priceCents, info.priceMonth), productAvailability(info), `${info.state} #${info.id}`]
+                    .filter(Boolean).join(', ')));
+            copy.disabled = !pickerMatches.length;
             if (picker.open) {
                 const select = document.getElementById('select-products-button');
                 const selectMatches = document.createElement('button');
@@ -1847,7 +1916,7 @@
                     draftProducts.clear();
                     refreshDraft();
                 };
-                header.append(selectMatches, clear);
+                header.append(selectMatches, clear, copy);
             } else {
                 const doneBtn = document.createElement('button');
                 doneBtn.className = 'dropdown-done-btn';
@@ -1856,7 +1925,7 @@
                     e.stopPropagation();
                     closeDropdown(e.detail === 0);
                 };
-                header.appendChild(doneBtn);
+                header.append(copy, doneBtn);
             }
             dropdown.appendChild(header);
 
@@ -1874,6 +1943,14 @@
                 document.getElementById('product-filter-container').classList.add('picker-open');
                 fitProductDropdown();
             }
+        }
+
+        function productAvailability(info) {
+            const availability = [];
+            if (info.unreported) availability.push(`No report from ${selectedBoard}`);
+            if (info.count) availability.push(`${info.quantity.toLocaleString()} bottle${info.quantity === 1 ? '' : 's'} at ${info.count} store${info.count === 1 ? '' : 's'}`);
+            if (info.other) availability.push(`${info.other.toLocaleString()} to verify`);
+            return availability.join(' · ');
         }
 
         function appendProductOptions(count = 100) {
@@ -1904,11 +1981,7 @@
                 }
                 const details = document.createElement('small');
                 const category = ['rare', 'gems', 'value'].includes(selectedListing) ? ` · ${info.listing || 'Curated'}` : '';
-                const availability = [];
-                if (info.unreported) availability.push(`No report from ${selectedBoard}`);
-                if (info.count) availability.push(`${info.quantity.toLocaleString()} bottle${info.quantity === 1 ? '' : 's'} at ${info.count} store${info.count === 1 ? '' : 's'}`);
-                if (info.other) availability.push(`${info.other.toLocaleString()} to verify`);
-                details.textContent = `${info.state} ${info.id}${category} · ${availability.join(' · ')}`;
+                details.textContent = `${info.state} ${info.id}${category} · ${productAvailability(info)}`;
                 label.appendChild(details);
 
                 option.appendChild(checkbox);
@@ -2153,6 +2226,19 @@
             renderStores();
         }
 
+        function storeCounts(store) {
+            const text = `${store.items.length.toLocaleString()} product${store.items.length === 1 ? '' : 's'} · ${store.quantity.toLocaleString()} bottle${store.quantity === 1 ? '' : 's'}`;
+            if (!store.other) return text;
+            return text + (store.other === store.quantity ? ' to verify' : ` · ${store.other.toLocaleString()} to verify`);
+        }
+
+        // Name the bottles once filters have narrowed them. Otherwise give each store's total.
+        function copiedStores() {
+            const products = new Set(stores.flatMap(store => store.items.map(productKey))).size;
+            return stores.flatMap(store => products > 50 ? `${store.name}: ${storeCounts(store)}`
+                : store.items.map(item => `${store.name}: ${copiedItem(item)}`));
+        }
+
         function renderStores() {
             if (infoWindow) infoWindow.close();
             markers.forEach(marker => marker.setMap(null));
@@ -2166,6 +2252,8 @@
             toggle.textContent = useList ? 'Show map' : 'Store list';
             document.getElementById('map').hidden = useList;
             list.hidden = !useList || !stores.length;
+            const tools = document.getElementById('store-tools');
+            tools.hidden = list.hidden;
             document.getElementById('map-notice').hidden = !mapUnavailable || !stores.length;
             const notice = document.getElementById('location-notice');
             const missing = stores.length - located.length;
@@ -2178,14 +2266,15 @@
                 if (list.children.length) return;
                 const byName = new Intl.Collator(undefined, { numeric: true });
                 stores.sort((a, b) => byName.compare(a.name, b.name));
+                const heading = document.createElement('span');
+                heading.textContent = stores.length === 1 ? '1 store' : `${stores.length.toLocaleString()} stores`;
+                tools.replaceChildren(heading, copyButton('Cask Watch stores', copiedStores));
                 for (const store of stores) {
                     const details = document.createElement('details');
                     const summary = document.createElement('summary');
                     summary.appendChild(storeAddress(store));
                     const counts = document.createElement('small');
-                    counts.textContent = `${store.items.length.toLocaleString()} product${store.items.length === 1 ? '' : 's'} · ${store.quantity.toLocaleString()} bottle${store.quantity === 1 ? '' : 's'}`;
-                    if (store.other) counts.textContent += store.other === store.quantity ? ' to verify'
-                        : ` · ${store.other.toLocaleString()} to verify`;
+                    counts.textContent = storeCounts(store);
                     summary.appendChild(counts);
                     details.appendChild(summary);
                     // A single store can carry thousands of products. Build rows on demand.
@@ -2353,6 +2442,10 @@
             return checks;
         }
 
+        function checkText(check) {
+            return `${checkLabel(check)} · ${check.name} (${check.code}) · ${check.store} · ${check.level} confidence`;
+        }
+
         function checkLabel(check) {
             const date = new Date(check.time).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
             return (check.found ? 'On shelf' : 'Not seen') + ' · ' + date;
@@ -2409,10 +2502,11 @@
                     const group = checks.filter(c => c.level === level);
                     if (group.length) totals.push(`${level} ${group.filter(c => c.found).length}/${group.length}`);
                 }
+                document.getElementById('shelf-tools').replaceChildren(...(checks.length ? [copyButton('My Wake checks', () => checks.map(checkText))] : []));
                 summary.textContent = checks.length ? 'Found by confidence level: ' + totals.join(' · ') : 'No checks saved yet.';
                 for (const check of checks) {
                     const row = document.createElement('li');
-                    row.textContent = `${checkLabel(check)} · ${check.name} (${check.code}) · ${check.store} · ${check.level} confidence`;
+                    row.textContent = checkText(check);
                     const remove = document.createElement('button');
                     remove.className = 'check-shelf';
                     remove.textContent = 'Remove check';
@@ -2468,6 +2562,7 @@
             }
 
             store.items.sort((a, b) => a['bt.productName'].localeCompare(b['bt.productName']));
+            content.appendChild(copyButton(`Reported at ${store.name}`, () => store.items.map(copiedItem)));
             let shown = 0;
             const more = document.createElement('button');
             more.className = 'filter-btn filter-btn-clear';
