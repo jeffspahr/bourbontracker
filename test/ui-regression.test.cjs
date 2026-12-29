@@ -829,6 +829,47 @@ test('store list and map popups link to directions independently of location per
     assert.equal(destination(links.find(link => link.textContent === 'Virginia ABC #32')), '37.5,-78.6');
 });
 
+test('copy buttons put the visible bottles on the clipboard as a plain list', async () => {
+    const priced = { ...inventoryItem('VA', 'one'), 'bt.priceCents': 2499 };
+    const old = { ...inventoryItem('VA', 'two', '7'), '@timestamp': '2020-01-01T00:00:00Z' };
+    const app = application(async () => response([priced, old]));
+    let text;
+    app.context.navigator = { clipboard: { writeText: async value => { text = value; } } };
+    await app.run('loadInventory()');
+    assert.equal(app.getElement('store-tools').hidden, true);
+    app.run('toggleView()');
+    assert.equal(app.getElement('store-tools').hidden, false);
+    const copy = app.getElement('store-tools').children[1];
+    assert.equal(copy.getAttribute('aria-label'), 'Copy list');
+    await copy.onclick();
+    assert.equal(text, 'Cask Watch stores\n' +
+        '- Virginia ABC #7: VA product two, ×3 to verify, VA #two\n' +
+        '- Virginia ABC #100: VA product one, $24.99, ×3, VA #one');
+    assert.equal(copy.getAttribute('aria-label'), 'List copied');
+
+    app.getElement('product-search').value = 'one';
+    app.run("handleProductSearch({type: 'input'})");
+    await app.getElement('product-dropdown').querySelector('.copy-list').onclick();
+    assert.equal(text, 'Cask Watch products\n- VA product one, $24.99, 3 bottles at 1 store, VA #one');
+
+    await app.run("storeDetails(stores.find(store => store.name.endsWith('#100')))").querySelector('.copy-list').onclick();
+    assert.equal(text, 'Reported at Virginia ABC #100\n- VA product one, $24.99, ×3, VA #one');
+
+    app.context.navigator.clipboard.writeText = async () => { throw new Error('denied'); };
+    await copy.onclick();
+    assert.match(copy.getAttribute('aria-label'), /Couldn’t copy/);
+});
+
+test('a broad store list copies totals instead of every bottle', async () => {
+    const app = application(async () => response(Array.from({ length: 51 }, (_, i) => inventoryItem('VA', `p${i}`))));
+    let text;
+    app.context.navigator = { clipboard: { writeText: async value => { text = value; } } };
+    await app.run('loadInventory()');
+    app.run('toggleView()');
+    await app.getElement('store-tools').children[1].onclick();
+    assert.equal(text, 'Cask Watch stores\n- Virginia ABC #100: 51 products · 153 bottles');
+});
+
 test('Wake addresses without coordinates still open directions in the fallback list', async () => {
     const address = '7200 Sandy Fork Rd, Raleigh, NC';
     const app = application(async () => response([{ ...inventoryItem('NC', 'one', address), 'geo.location': null }]));
