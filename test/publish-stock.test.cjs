@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const { gunzipSync } = require('node:zlib');
+const productIndex = require('../scripts/product-index.cjs');
 const publishStock = require('../scripts/publish-stock.cjs');
 
 const origin = 'https://cask-watch-stock.spahrj.workers.dev';
@@ -50,6 +51,12 @@ test('a single identity publishes lossless gzip or smaller plain bytes and commi
         }
     });
     assert.deepEqual(audiences, [origin]);
+    const lookups = calls.splice(2, 2);
+    assert.deepEqual(lookups.map(({ url }) => url), ['nc', 'va'].map(region => `${origin}/publish/42/products-${region}.txt`));
+    for (const { headers, body } of lookups) {
+        assert.equal(headers['Content-Type'], 'text/plain');
+        assert.equal(headers['X-Content-SHA256'], createHash('sha256').update(body).digest('hex'));
+    }
     assert.equal(calls.length, 3);
     for (const call of calls) {
         assert.equal(call.headers.Authorization, 'Bearer test');
@@ -92,7 +99,7 @@ test('a replay adds only current Durham stock and coverage, with identical origi
     const replay = () => publishStock({
         ...input, snapshot, getIDToken: async () => 'test',
         request: async (url, { method, headers, body }) => {
-            calls.push({ url, method, headers, body });
+            if (!url.includes('/products-')) calls.push({ url, method, headers, body });
             return new Response(null);
         }
     });
@@ -188,6 +195,38 @@ test('invalid destinations, run numbers and incomplete pairs fail before request
     }
     fs.unlinkSync(path.join(input.directory, 'inventory-va.json'));
     await assert.rejects(publishStock(input), { code: 'ENOENT' });
+});
+
+test('a failed lookup upload still publishes the reports and then fails the job', async t => {
+    const calls = [];
+    await assert.rejects(publishStock({
+        ...fixture(t), getIDToken: async () => 'test',
+        request: async url => {
+            const name = new URL(url).pathname.split('/').pop();
+            calls.push(name);
+            return new Response(null, { status: name.startsWith('products-') ? 503 : 204 });
+        }
+    }), /products-nc.txt .*503/);
+    assert.deepEqual(calls, ['inventory-nc.json', 'inventory-va.json', 'products-nc.txt', 'commit']);
+});
+
+test('the product lookup keeps one line per product with its oldest check and fullest stores', () => {
+    const row = (id, name, store, units, extra) => ({
+        'bt.productId': id, 'bt.productName': name, 'bt.storeId': store, 'bt.storeAddress': store + ' St',
+        'bt.quantity': units, '@timestamp': '2026-12-29T07:02:29.123Z', ...extra
+    });
+    const text = productIndex([
+        row('2', "MAKER'S MARK", 'A', 2, { 'bt.priceCents': 4599, 'bt.listingType': 'Listed' }),
+        row('1', 'Eagle Rare*', 'A', 1), row('1', 'Eagle Rare*', 'B', 9, { '@timestamp': '2026-12-27T01:00:00Z' }),
+        row('1', 'Eagle Rare*', 'C', 3), row('1', 'Eagle Rare*', 'D', 2), row('3', null, 'A', 1)
+    ]);
+    const [stores, ...lines] = text.trimEnd().split('\n');
+    assert.deepEqual(JSON.parse(stores), ['A St', 'B St', 'C St', 'D St']);
+    assert.deepEqual(lines.map(line => line.split('\t').slice(0, 3)), [[' eagle rare ', '', ''], [' makers mark ', '4599', 'Listed']]);
+    assert.deepEqual(JSON.parse(lines[0].split('\t')[3]), {
+        id: '1', name: 'Eagle Rare*', units: 15, stores: 4, top: [[1, 9], [2, 3], [3, 2]], checked: '2026-12-27T01:00:00Z'
+    });
+    assert.equal(productIndex([]), '[]\n');
 });
 
 test('a failed second upload prevents publication and a failed commit fails the job', async t => {
