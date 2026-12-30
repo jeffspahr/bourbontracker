@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const compactStock = require('../scripts/compact-stock.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
@@ -88,6 +89,14 @@ function response(inventory) {
     return { ok: true, json: async () => inventory };
 }
 
+// Tests describe stock one row per count. The site receives it as the publisher packs it.
+async function published(url, result) {
+    const state = /^inventory-(nc|va)\.json$/.exec(url)?.[1].toUpperCase();
+    const reply = await result;
+    if (!state || !reply.ok) return reply;
+    return { ...reply, json: async () => compactStock(await reply.json(), state) };
+}
+
 function deferred() {
     let resolve;
     const promise = new Promise(done => { resolve = done; });
@@ -114,7 +123,7 @@ function application(fetch) {
         AbortController,
         setTimeout,
         clearTimeout,
-        fetch,
+        fetch: async (url, options) => published(url, fetch(url, options)),
         localStorage: { getItem: () => null, setItem() {} },
         document: {
             getElementById: getElement,
@@ -1501,4 +1510,31 @@ test('malformed High Point snapshots leave Wake and Durham usable', async () => 
         assert.equal(app.getElement('highpoint-coverage').hidden, true);
         assert.equal(app.getElement('durham-coverage').hidden, false);
     }
+});
+
+test('the site restores every published count from the compact report', () => {
+    const app = application(async () => response([]));
+    const at = '2026-12-30T01:00:00.123Z';
+    const nc = [
+        { ...inventoryItem('NC', '1', 'A'), '@timestamp': at, 'bt.county': 'Wake', 'bt.priceCents': 2499, 'bt.previousQuantity': 5 },
+        { ...inventoryItem('NC', '1', 'B'), '@timestamp': at, 'bt.county': 'Wake', 'bt.priceCents': 2499, 'bt.unchangedSince': 1798084700 },
+        { ...inventoryItem('NC', '2', 'B'), '@timestamp': '2026-12-30T02:00:00Z', 'bt.county': 'Wake', 'bt.mixedUse': true,
+            'bt.storeAddress': '1 Main', 'bt.storeurl': 'https://example.test/', 'bt.sourceDate': '2026-12-01' }
+    ];
+    const restore = (rows, state) => {
+        const report = JSON.stringify(compactStock(rows, state));
+        return JSON.parse(app.run(`JSON.stringify(expandStock(${report}))`)).map(row =>
+            Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null)));
+    };
+    const byKey = rows => [...rows].sort((a, b) => (a['bt.productId'] + a['bt.storeId']).localeCompare(b['bt.productId'] + b['bt.storeId']));
+    assert.deepEqual(byKey(restore(nc, 'NC')), byKey(nc));
+    // Virginia is checked store by store, so each store keeps its oldest check.
+    const va = [
+        { ...inventoryItem('VA', '1', '7'), '@timestamp': '2026-12-30T01:00:00.9Z' },
+        { ...inventoryItem('VA', '1', '8'), '@timestamp': '2026-12-30T01:00:05.1Z' },
+        { ...inventoryItem('VA', '2', '7'), '@timestamp': '2026-12-30T01:00:01.0Z' }
+    ];
+    assert.deepEqual(byKey(restore(va, 'VA')).map(row => row['@timestamp']),
+        ['2026-12-30T01:00:00Z', '2026-12-30T01:00:05Z', '2026-12-30T01:00:01.0Z']);
+    assert.throws(() => compactStock(nc, 'VA'), /Unexpected state/);
 });

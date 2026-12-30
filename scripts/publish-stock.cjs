@@ -3,17 +3,12 @@ const { lstatSync, readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { gzipSync, gunzipSync } = require('node:zlib');
 const readDurham = require('./embed-watch.cjs');
+const compactStock = require('./compact-stock.cjs');
 const productIndex = require('./product-index.cjs');
 
 function sha256(bytes) {
     return createHash('sha256').update(bytes).digest('hex');
 }
-
-// Only publish the fields the Durham tracker emits, even if an artifact gains extra metadata.
-const stockFields = [
-    '@timestamp', 'bt.productId', 'bt.productName', 'bt.quantity', 'bt.priceCents', 'bt.listingType',
-    'bt.state', 'bt.county', 'bt.board', 'bt.storeId', 'bt.storeAddress', 'bt.storeurl', 'bt.mixedUse', 'bt.sourceDate'
-];
 
 // Keep the optional board separate from the Wake and Virginia files staged for Pages.
 function durhamReport(snapshot) {
@@ -35,7 +30,7 @@ function durhamReport(snapshot) {
         products.set(productId, productName);
     }
     const stores = new Map();
-    const stock = rows.map(row => {
+    for (const row of rows) {
         const store = /^durham-store-([1-9]\d{0,2})$/.exec(row['bt.storeId'])?.[1];
         const { lat, lon } = row['geo.location'] ?? {};
         const { 'bt.storeAddress': address, 'bt.priceCents': price, 'bt.mixedUse': mixedUse = false } = row;
@@ -57,11 +52,8 @@ function durhamReport(snapshot) {
         const location = JSON.stringify([address, lat, lon]);
         if (!stores.has(store)) stores.set(store, location);
         if (stores.size > 10 || stores.get(store) !== location) throw new Error('Invalid Durham stores');
-        const item = Object.fromEntries(stockFields.map(key => [key, row[key]]));
-        item['geo.location'] = { lat, lon };
-        return item;
-    });
-    return Buffer.from(JSON.stringify({ stock, watch }));
+    }
+    return { rows, watch };
 }
 
 module.exports = async function publishStock({
@@ -123,20 +115,21 @@ module.exports = async function publishStock({
     const hashes = {};
     const lookups = [];
     for (const { region, path, name } of files) {
-        const bytes = readFileSync(path);
-        hashes[region] = await upload(name, bytes);
-        lookups.push([region, () => JSON.parse(bytes)]);
+        const rows = JSON.parse(readFileSync(path, 'utf8'));
+        hashes[region] = await upload(name, Buffer.from(JSON.stringify(compactStock(rows, region.toUpperCase()))));
+        lookups.push([region, rows]);
     }
     if (durham) {
-        await upload('inventory-durham.json', durham);
-        lookups.push(['durham', () => JSON.parse(durham).stock]);
+        const { rows, watch } = durham;
+        await upload('inventory-durham.json', Buffer.from(JSON.stringify({ ...compactStock(rows, 'NC'), watch })));
+        lookups.push(['durham', rows]);
     }
 
     // The chat lookup is optional. Publish the reports even if it fails, then fail the job.
     let lookupError;
     try {
         for (const [region, rows] of lookups) {
-            const body = Buffer.from(productIndex(rows()));
+            const body = Buffer.from(productIndex(rows));
             await send('PUT', `products-${region}.txt`, body, { 'Content-Type': 'text/plain', 'X-Content-SHA256': sha256(body) });
         }
     } catch (error) {

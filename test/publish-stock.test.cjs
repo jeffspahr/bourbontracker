@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const { gunzipSync } = require('node:zlib');
+const compactStock = require('../scripts/compact-stock.cjs');
 const productIndex = require('../scripts/product-index.cjs');
 const publishStock = require('../scripts/publish-stock.cjs');
 
@@ -38,7 +39,7 @@ function writeDurham(directory, rows, checks) {
     fs.writeFileSync(path.join(directory, 'durham-watch.json'), JSON.stringify(checks));
 }
 
-test('a single identity publishes lossless gzip or smaller plain bytes and commits the original hashes', async t => {
+test('a single identity publishes compact reports and commits the hashes of their uncompressed bytes', async t => {
     const input = fixture(t);
     const audiences = [];
     const calls = [];
@@ -66,7 +67,8 @@ test('a single identity publishes lossless gzip or smaller plain bytes and commi
     const hashes = {};
     for (const [i, region] of ['nc', 'va'].entries()) {
         const name = `inventory-${region}.json`;
-        const bytes = fs.readFileSync(path.join(input.directory, name));
+        const rows = JSON.parse(fs.readFileSync(path.join(input.directory, name)));
+        const bytes = Buffer.from(JSON.stringify(compactStock(rows, region.toUpperCase())));
         hashes[region] = createHash('sha256').update(bytes).digest('hex');
         assert.equal(calls[i].method, 'PUT');
         assert.equal(calls[i].url, `${origin}/publish/42/${name}`);
@@ -120,7 +122,10 @@ test('a replay adds only current Durham stock and coverage, with identical origi
     const bytes = gunzipSync(body);
     assert.equal(headers['X-Inventory-SHA256'], createHash('sha256').update(bytes).digest('hex'));
     assert.equal(headers['X-Inventory-Length'], String(bytes.length));
-    assert.deepEqual(JSON.parse(bytes), { stock: [stock], watch });
+    assert.deepEqual(JSON.parse(bytes), {
+        ...compactStock([stock], 'NC'), watch
+    });
+    assert.doesNotMatch(bytes.toString(), /history|extra/);
     assert.ok(!fs.existsSync(path.join(input.directory, 'inventory-durham.json')));
 });
 
@@ -134,7 +139,7 @@ test('Durham coverage with no positive counts is still uploaded and any upload f
             const name = new URL(url).pathname.split('/').pop();
             calls.push(name);
             if (name !== 'inventory-durham.json') return new Response(null);
-            assert.deepEqual(JSON.parse(gunzipSync(body)), { stock: [], watch: watch.slice(1) });
+            assert.deepEqual(JSON.parse(gunzipSync(body)), { state: 'NC', stores: [], products: [], watch: watch.slice(1) });
             return new Response(null, { status: 409 });
         }
     }), /inventory-durham.json .*409/);
