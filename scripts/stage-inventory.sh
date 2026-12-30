@@ -1,8 +1,12 @@
 #!/bin/bash
 # Check the assembled reports before upload. Only stage a numbered main snapshot.
 set -eo pipefail
+regions='va nc'
 if [[ $# == 1 && $1 == --check-refresh ]]; then
   snapshot=.
+elif [[ $# == 1 && $1 == --check-virginia ]]; then
+  snapshot=.
+  regions=va
 elif [[ $# == 0 ]]; then
   shopt -s nullglob
   snapshots=(snapshots/inventory-*)
@@ -14,11 +18,11 @@ elif [[ $# == 0 ]]; then
   snapshot=${snapshots[0]}
   echo "Using inventory from $snapshot"
 else
-  echo 'Usage: stage-inventory.sh [--check-refresh]' >&2
+  echo 'Usage: stage-inventory.sh [--check-refresh|--check-virginia]' >&2
   exit 2
 fi
 
-for region in va nc; do
+for region in $regions; do
   file="$snapshot/inventory-$region.json"
   # Match fetchRegion in index.html. An empty array reports no positive counts.
   if ! jq -se --arg region "$region" '
@@ -42,6 +46,8 @@ for region in va nc; do
     exit 1
   fi
 done
+
+[[ $regions != va ]] || exit 0
 
 if [[ $snapshot == . ]]; then
   root=$(cd "$(dirname "$0")/.." && pwd)
