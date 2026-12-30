@@ -126,6 +126,8 @@ Inspired by https://github.com/misfitlabs/pappytracker
 
 Edit [products.py](products.py) and keep each six-digit product code in quotes so leading zeros survive. From the repository root, regenerate the catalog and commit both files together. The generator rejects duplicate codes. CI checks that its output matches `products.json`.
 
+Virginia ABC posts a [price list with codes](https://www.abc.virginia.gov/products/products-faqs/product-downloads) every quarter. Use the Excel file, since the Q4 2026 PDF ends before the bourbon section. Every code goes into the same request to each store, so a longer list adds no requests. Before adding many more, test the full list against one store with `-stores`.
+
 ```bash
 python3 -B dict2json.py > products.json.tmp && mv products.json.tmp products.json
 ```
@@ -166,7 +168,7 @@ python3 -B dict2json.py > products.json.tmp && mv products.json.tmp products.jso
 - **Stores**: 380 in the bundled Virginia store list
 - **Method**: REST API at `abc.virginia.gov`
 - **Product IDs**: Numeric codes (e.g., `018006` for Buffalo Trace)
-- The bundled watchlist contains 48 codes. [Virginia ABC hides limited-release inventory](https://www.abc.virginia.gov/products/limited-availability/limited-availability-faqs). A missing report cannot establish a sellout.
+- The bundled list contains 642 codes: rare bottles plus the bourbons, ryes and other American whiskeys that Virginia regularly stocks. [Virginia ABC hides limited-release inventory](https://www.abc.virginia.gov/products/limited-availability/limited-availability-faqs). A missing report cannot establish a sellout.
 - **Coordinates**: Yes (latitude/longitude for each store)
 
 ### Wake County NC (`-wake`)
