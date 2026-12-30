@@ -18,21 +18,42 @@ can_bootstrap() {
     jq -e 'any(.jobs[].steps[]; .name == "Run tracker (VA + Wake County)")' >/dev/null
 }
 
-restore_cache() {
-  mkdir refresh-cache
+# Virginia has its own workflow and its own copy, so a stop in one region can't
+# be overwritten by the other.
+artifact=${CHECKS_ARTIFACT:-inventory-checks}
+
+find_run() {
   # Query by artifact, including failed runs and prior attempts of this run.
   # Searching each workflow run individually is expensive on first deployment.
-  local run
-  run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=inventory-checks&per_page=100" |
-    jq -er --arg repo "$GITHUB_REPOSITORY_ID" '
+  gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$1&per_page=100" |
+    jq -er --arg repo "$GITHUB_REPOSITORY_ID" --arg name "$1" '
       if .artifacts == [] and .total_count == 0 then "initial"
       else
-        .artifacts | map(select(.name == "inventory-checks" and
+        .artifacts | map(select(.name == $name and
           .workflow_run.head_branch == "main" and
           (.workflow_run.repository_id | tostring) == $repo and
           (.workflow_run.head_repository_id | tostring) == $repo))
         | max_by(.created_at, .id) | select(.expired == false) | .workflow_run.id
-      end')
+      end'
+}
+
+restore_cache() {
+  mkdir refresh-cache
+  local run source=$artifact workflow=inventory-refresh.yml
+  run=$(find_run "$source")
+  if [[ $artifact == virginia-checks ]]; then
+    workflow=refresh-virginia.yml
+    if [[ $run == initial ]]; then
+      # The first Virginia run takes over whatever the shared copy recorded.
+      [[ $GITHUB_RUN_NUMBER == 1 ]] || {
+        echo "::error::Virginia checks missing. Recover saved access restrictions before checking it."
+        exit 1
+      }
+      source=inventory-checks workflow=inventory-refresh.yml
+      run=$(find_run "$source")
+      [[ $run != initial ]] || { echo "::error::No saved access restrictions to start from."; exit 1; }
+    fi
+  fi
   if [[ $run == initial ]]; then
     if ! can_bootstrap; then
       echo "::error::Refresh cache missing. Recover saved access restrictions before checking providers."
@@ -44,9 +65,9 @@ restore_cache() {
   fi
   [[ $run =~ ^[1-9][0-9]*$ ]]
   gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" |
-    jq -e '.path == ".github/workflows/inventory-refresh.yml" and
+    jq -e --arg path ".github/workflows/$workflow" '.path == $path and
       .head_branch == "main" and (.event == "schedule" or .event == "workflow_dispatch")' >/dev/null
-  gh run download "$run" --repo "$GITHUB_REPOSITORY" --name inventory-checks --dir refresh-cache
+  gh run download "$run" --repo "$GITHUB_REPOSITORY" --name "$source" --dir refresh-cache
   [[ -s refresh-cache/inventory-checks.state ]]
   cp refresh-cache/inventory-checks.state .
   echo "Restored inventory checks from run $run."
@@ -54,7 +75,7 @@ restore_cache() {
 
 save_cache() {
   # A Durham-only run may be carrying older published Wake rows than the cache.
-  if [[ $1 == success && ${DURHAM_ONLY:-false} != true && ${CACHED_ONLY:-false} != true ]]; then
+  if [[ $artifact == inventory-checks && $1 == success && ${DURHAM_ONLY:-false} != true && ${CACHED_ONLY:-false} != true ]]; then
     cp inventory-nc.json nc-catalog.json refresh-cache/
   fi
   cp inventory-checks.state refresh-cache/
@@ -62,6 +83,6 @@ save_cache() {
 
 case "$1" in
   restore) restore_cache ;;
-  save) save_cache "$2" ;;
+  save) save_cache "${2:-}" ;;
   *) exit 2 ;;
 esac

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Replay the Virginia step without contacting a provider.
+# Replay the Virginia workflow's check without contacting a provider.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
@@ -11,23 +11,19 @@ timeout() { shift; "$@"; }
 export -f timeout
 cat > bin/tracker <<'SH'
 #!/bin/bash
-[[ "$*" == '-va -output-va inventory-va.new.json' ]] || exit 2
-[[ -z ${REPORT:-} ]] || echo "$REPORT" > inventory-va.new.json
+[[ "$*" == '-va -output-va inventory-va.json' ]] || exit 2
+[[ -z ${REPORT:-} ]] || echo "$REPORT" > inventory-va.json
 [[ ${DENIED:-} != true ]]
 SH
 chmod +x bin/tracker
-echo '[{"bt.state":"NC","bt.county":"Wake","bt.productId":"00001","bt.storeId":"A","bt.quantity":4}]' > inventory-nc.json
-old='[{"bt.state":"VA","bt.productId":"001111","bt.storeId":"3","bt.quantity":5,"@timestamp":"2026-12-24T00:00:00Z"}]'
-new=${old/24T/30T}
-echo "$old" > inventory-va.json
+good='[{"bt.state":"VA","bt.productId":"001111","bt.storeId":"3","bt.quantity":5,"@timestamp":"2026-12-30T00:00:00Z"}]'
 
-DENIED=true bash "$root/scripts/refresh-va.sh"
-[[ $(cat inventory-va.json) == "$old" ]]
-for bad in '[]' 'not json' "${new/\"VA\"/\"NC\"}"; do
-  REPORT=$bad bash "$root/scripts/refresh-va.sh" >log 2>&1
-  grep -q 'Virginia unavailable' log
-  [[ $(cat inventory-va.json) == "$old" && ! -e inventory-va.new.json && ! -e inventory-va.old.json ]]
+# The workflow uploads a report only when this succeeds. NC files aren't needed.
+if DENIED=true bash "$root/scripts/refresh-va.sh" >log 2>&1; then echo 'Accepted a refusal'; exit 1; fi
+if DENIED=true REPORT=$good bash "$root/scripts/refresh-va.sh" >log 2>&1; then echo 'Accepted a partial scan'; exit 1; fi
+for bad in '[]' 'not json' "${good/\"VA\"/\"NC\"}" "${good/:5/:0}"; do
+  if REPORT=$bad bash "$root/scripts/refresh-va.sh" >log 2>&1; then echo "Accepted $bad"; exit 1; fi
 done
-REPORT=$new bash "$root/scripts/refresh-va.sh"
-[[ $(cat inventory-va.json) == "$new" ]]
+REPORT=$good bash "$root/scripts/refresh-va.sh" | grep -q 'Virginia: 1 positive'
+[[ $(cat inventory-va.json) == "$good" ]]
 echo 'Virginia refresh checks passed'

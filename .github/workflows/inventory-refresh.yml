@@ -15,14 +15,9 @@ on:
         description: Append dated High Point CSV observations only. Reuse the published reports without store requests.
         type: string
         required: false
-      virginia:
-        description: Also check Virginia, which is otherwise checked once a day
-        type: boolean
-        default: false
   schedule:
-    # Every 6 hours, off the top of the hour. Only the 12:17 run checks Virginia.
-    - cron: '17 0,6,18 * * *'
-    - cron: '17 12 * * *'
+    # Every 6 hours, off the top of the hour. Virginia has its own workflow.
+    - cron: '17 */6 * * *'
 
 # Keep the catalog and stock cache in sequence across scheduled and manual runs.
 concurrency:
@@ -68,7 +63,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/inventory-cache.sh restore
 
-      # Runs that skip Virginia, or fail to read it, retain its last dated report.
       - name: Download the last successful regional pair
         uses: dawidd6/action-download-artifact@v28
         with:
@@ -80,6 +74,12 @@ jobs:
           name: '^inventory-[0-9]+$'
           path: snapshots
           if_no_artifact_found: fail
+
+      # Virginia runs on its own schedule. Start from its newest report.
+      - name: Add the latest Virginia report
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/latest-virginia.sh
 
       - name: Validate the last published pair
         run: bash scripts/stage-inventory.sh
@@ -109,12 +109,6 @@ jobs:
           bash scripts/stage-inventory.sh --check-refresh
         # A cold Wake scan is serialized at one request per second.
         timeout-minutes: 165
-
-      - name: Refresh Virginia
-        if: >-
-          !inputs.cached_only && !inputs.durham_only && env.HIGHPOINT_ONLY != 'true' &&
-          (inputs.virginia || github.event.schedule == '17 12 * * *')
-        run: bash scripts/refresh-va.sh
 
       - name: Preserve restrictions and completed NC work
         id: cache

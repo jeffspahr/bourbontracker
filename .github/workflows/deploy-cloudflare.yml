@@ -3,7 +3,7 @@ name: Deploy to Cloudflare Pages
 on:
   workflow_dispatch: # Manual trigger
   workflow_run:
-    workflows: ['Refresh Inventory']
+    workflows: ['Refresh Inventory', 'Refresh Virginia']
     branches: [main]
     types: [completed]
   push:
@@ -53,10 +53,17 @@ jobs:
           name: '^inventory-[0-9]+$'
           path: snapshots
 
-      - name: Verify both regions from the same successful refresh
+      - name: Add the latest Virginia report
         if: vars.CASK_WATCH_R2_WEB != 'true' || vars.NC_BOARDS == 'wake,durham' || vars.CASK_WATCH_HIGHPOINT == 'true'
         env:
-          MIN_RUN: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.run_number || 0 }}
+          GH_TOKEN: ${{ github.token }}
+          MIN_VIRGINIA: ${{ github.event.workflow_run.name == 'Refresh Virginia' && github.event.workflow_run.run_number || 0 }}
+        run: bash scripts/latest-virginia.sh
+
+      - name: Verify the latest report from each region
+        if: vars.CASK_WATCH_R2_WEB != 'true' || vars.NC_BOARDS == 'wake,durham' || vars.CASK_WATCH_HIGHPOINT == 'true'
+        env:
+          MIN_RUN: ${{ github.event.workflow_run.name == 'Refresh Inventory' && github.event.workflow_run.run_number || 0 }}
           R2_WEB: ${{ vars.CASK_WATCH_R2_WEB }}
         run: bash scripts/stage-inventory.sh
 
