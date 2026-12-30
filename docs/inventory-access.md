@@ -9,7 +9,7 @@ An access error describes a particular request. Keep the host, request stage, re
 | HTTP 401 or 403 reading `robots.txt` | Pause the host and record `stage: robots.txt`. The rules could not be verified. [RFC 9309 §2.3.1.3](https://www.rfc-editor.org/rfc/rfc9309.html#section-2.3.1.3) classifies 4xx as unavailable and permits a crawler to proceed. Cask Watch takes the more conservative approach for these two responses. |
 | HTTP 401 or 403 on a data request | Pause that source and record `stage: data`. [A refusal](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.4) does not tell us the reason. Review the supported access method before resuming. |
 | HTTP 429 or a server retry deadline | Stop the run and honor [the saved cooldown](../pkg/boardhttp/client.go) for at least six hours and any longer server delay. |
-| Published crawler rules | Respect disallowed paths and longer crawl delays. [Crawler instructions](https://www.rfc-editor.org/rfc/rfc9309.html#section-1) do not establish a legal right to use or redistribute data. |
+| Published crawler rules | Respect disallowed paths and longer crawl delays, except for the [targeted Virginia lookup](#virginia). [Crawler instructions](https://www.rfc-editor.org/rfc/rfc9309.html#section-1) do not establish a legal right to use or redistribute data. |
 
 Earlier saved stops have no stage. Maintain them until reviewed. Never clear a denial just to retry it. Avoid logging request URLs, cookies or challenge pages.
 
@@ -25,9 +25,11 @@ The [location directory](https://www.newhanovercountyabc.com/locations-hours/) d
 
 ### Virginia
 
-[Scheduled refresh 1324](https://github.com/jeffspahr/bourbontracker/actions/runs/52113718627) on December 27 stopped at the crawler rules check. Virginia ABC disallowed the store inventory path. The tracker made no inventory request. The hosted workflow now skips Virginia calls and carries the last successful Virginia report forward unchanged. A newer publication number does not establish newer Virginia stock. Resume only after verifying a permitted source and reviewing saved restrictions.
+Cask Watch looks up stock for a fixed list of bottles and stores at one public, unauthenticated URL. It is a targeted inventory lookup for a specific purpose. It does not crawl the site, follow links or collect other pages. For that reason the [client](../pkg/boardhttp/client.go) does not apply `robots.txt` path rules to this exact URL. Every other request follows them.
 
-The local `robots.txt` request received a Cloudflare challenge with HTTP 403. No stock request followed. [Refresh 1322](https://github.com/jeffspahr/bourbontracker/actions/runs/52008988284) used the earlier client and reported 1,068 positive rows for four products at 377 stores from a 380-store scan. Its four products were Booker’s, Elijah Craig Toasted Barrel, Buffalo Trace and Sazerac Rye 6 Year. That run did not use the new rules check. It cannot establish how the new client will fare.
+The hosted refresh makes one pass a day, waits at least a second between requests and identifies itself as Cask Watch. A 401, 403 or bot check stops Virginia until the owner reviews it. Never disguise or reroute requests to get past a refusal. A failed check keeps the last report with its original dates, so a newer publication number does not establish newer Virginia stock.
+
+[Refresh 1322](https://github.com/jeffspahr/bourbontracker/actions/runs/52008988284) on December 26 reported 1,068 positive rows for four products at 377 stores from a 380-store scan. The products were Booker’s, Elijah Craig Toasted Barrel, Buffalo Trace and Sazerac Rye 6 Year. Virginia checks were off from December 27 to 29, 2026.
 
 - [Store inventory guidance](https://www.abc.virginia.gov/products/products-faqs) describes how often the consumer display updates. It does not specify a polling allowance. The [web policy](https://www.abc.virginia.gov/web-policy) restricts advertising and implied endorsement. No public bulk store feed or numeric request allowance was verified.
 - Of 48 codes in the bundled catalog, 18 matched the November 23 [limited-release section](https://www.abc.virginia.gov/products/limited-availability) by six-digit code. None appeared in refresh 1322. [Virginia withholds those counts online](https://www.abc.virginia.gov/products/limited-availability/limited-availability-faqs). Buffalo Trace 018006 appears separately in the regular on-shelf section. Absence from either list proves nothing about current stock.

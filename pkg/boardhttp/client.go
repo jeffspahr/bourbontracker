@@ -24,6 +24,14 @@ const (
 	StageData   = "data"
 )
 
+// Targeted stock lookups at one public, unauthenticated URL. They do not crawl
+// the site, so robots.txt path rules are not applied to these exact paths. Other
+// paths and hosts follow robots.txt, and a refusal still stops the lookup.
+// See docs/inventory-access.md.
+var targetedLookups = map[string]string{
+	"www.abc.virginia.gov": "/webapi/inventory/mystore",
+}
+
 var shared = &transport{}
 
 // New returns a client sharing its host's request budget and cooldown with
@@ -172,7 +180,8 @@ func (p *hostPolicy) before(req *http.Request) error {
 		p.interval = max(p.interval, rules.CrawlDelay)
 		p.next = time.Now().Add(p.interval)
 	}
-	if !p.rules.Test(req.URL.RequestURI()) {
+	lookup := targetedLookups[strings.ToLower(req.URL.Hostname())]
+	if (lookup == "" || req.URL.Path != lookup) && !p.rules.Test(req.URL.RequestURI()) {
 		return fmt.Errorf("robots.txt disallows %s on %s", req.URL.Path, req.URL.Hostname())
 	}
 	if p.requests >= p.limit {

@@ -162,7 +162,7 @@ python3 -B dict2json.py > products.json.tmp && mv products.json.tmp products.jso
 ## Supported Regions
 
 ### Virginia ABC (`-va`)
-- Automatic Virginia checks are paused because the [inventory path is disallowed](docs/inventory-access.md#virginia). The hosted site keeps the last published report with its original dates. Confirm availability with the store.
+- The hosted refresh checks Virginia [once a day](docs/inventory-access.md#virginia). If a check fails, the site keeps the last published report with its original dates. Confirm availability with the store.
 - **Stores**: 380 in the bundled Virginia store list
 - **Method**: REST API at `abc.virginia.gov`
 - **Product IDs**: Numeric codes (e.g., `018006` for Buffalo Trace)
@@ -189,7 +189,7 @@ python3 -B dict2json.py > products.json.tmp && mv products.json.tmp products.jso
 
 ### Scheduled coverage
 
-Scheduled checks cover NC. Virginia keeps its own observation time when a new NC report is published. In **All Regions**, the latest check can be newer than the Virginia report. Virginia counts at least 12 hours old or without a valid check time appear under **To verify** and stay out of the retail total.
+Scheduled checks cover NC every six hours and Virginia once a day. Virginia keeps its own observation time when a new NC report is published. In **All Regions**, the latest check can be newer than the Virginia report. Virginia counts at least 12 hours old or without a valid check time appear under **To verify** and stay out of the retail total.
 
 [Refresh Inventory](.github/workflows/inventory-refresh.yml) is scheduled every six hours at 00:17, 06:17, 12:17 and 18:17 UTC. It also supports manual runs on `main`. Each successful run saves the Wake and Virginia reports and the merged NC catalog. The website embeds Durham stock and coverage. The [stock publisher](cloudflare/DEPLOYMENT.md#private-stock-publisher) delivers them separately so existing clients can keep reading the original pair. With `NC_BOARDS=wake,durham`, the [15-code Durham watchlist](cmd/tracker/durham-watch.txt) runs alongside Wake. The coverage panel shows each product’s last check. The [history file](docs/nc-boards.md#durham-history) retains each new observation across runs. Live inventory requests run one at a time per host and honor crawler rules, denials and server retry delays. Keep `inventory-checks.state` beside the inventory files between runs. [Access notes](docs/inventory-access.md) explain what a refusal means, how to interpret release listings and which existing public records could help.
 
