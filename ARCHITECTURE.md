@@ -176,6 +176,19 @@ The client checks crawler rules before fetching inventory. Missing rules (HTTP 4
 
 With the [private stock publisher](cloudflare/DEPLOYMENT.md#private-stock-publisher) enabled, a separate job validates a successful pair and publishes it through an authenticated Worker. With `CASK_WATCH_R2_WEB=true`, R2 serves the Wake and Virginia reports. Pages serves the small Durham board snapshot and watchlist together in both modes. The website combines them with Wake after validating the NC report. The publisher also combines the two Durham arrays into an optional `inventory-durham.json` report for native clients. The Wake and Virginia reports remain unchanged.
 
+Published reports use one [compact format](scripts/compact-stock.cjs) on Pages, in R2 and in Stash. The tracker’s own files, which the refresh workflows pass between runs, keep one full row per count.
+
+```json
+{
+  "state": "NC",
+  "stores": [{ "id": "…", "county": "Wake", "board": "…", "address": "…", "url": "…", "mixedUse": true, "at": [35.87, -78.57], "checked": "…" }],
+  "products": [{ "id": "20611", "name": "…", "price": 2999, "month": "2026-12", "listing": "Listed", "checked": "…",
+    "stock": [[0, 12, 14, 1798084700, "2026-12-01"]] }]
+}
+```
+
+Each `stock` entry is a store’s position in `stores`, then the quantity, previous quantity, time unchanged since (Unix seconds) and the board’s record date. Trailing unknown values are left off and earlier ones are `null`. Empty fields are omitted. A product without its own `checked` time uses the store’s, which is how Virginia is checked. Durham’s report adds `watch`.
+
 R2 stores a version of each report under a publication number, the sum of the latest successful NC and Virginia run numbers. It rises when either region updates and stays the same on a retry. The publisher verifies lossless gzip compression when it reduces the payload. Original JSON hashes identify a complete pair regardless of storage encoding. A new client can read a single version without downloading or replaying earlier reports.
 
 1. Publishes after a successful NC or Virginia refresh on `main`, a frontend change on `main`, or a manual run on `main`.

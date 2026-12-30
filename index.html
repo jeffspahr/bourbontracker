@@ -1423,7 +1423,23 @@
         async function fetchRegion(region, signal) {
             const response = await fetch(`inventory-${region.toLowerCase()}.json`, { signal });
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
-            return validateInventory(region, await response.json());
+            return validateInventory(region, expandStock(await response.json()));
+        }
+
+        // Reports list each store and product once. See scripts/compact-stock.cjs.
+        function expandStock({ state, stores, products }) {
+            return products.flatMap(product => product.stock.map(([index, quantity, previous, since, sourceDate]) => {
+                const store = stores[index];
+                return {
+                    'bt.state': state, 'bt.quantity': quantity, '@timestamp': product.checked ?? store.checked,
+                    'bt.productId': product.id, 'bt.productName': product.name, 'bt.priceCents': product.price,
+                    'bt.priceMonth': product.month, 'bt.listingType': product.listing ?? '',
+                    'bt.storeId': store.id, 'bt.county': store.county, 'bt.board': store.board,
+                    'bt.storeAddress': store.address, 'bt.storeurl': store.url, 'bt.mixedUse': store.mixedUse,
+                    'geo.location': store.at && { lat: store.at[0], lon: store.at[1] },
+                    'bt.previousQuantity': previous, 'bt.unchangedSince': since, 'bt.sourceDate': sourceDate
+                };
+            }));
         }
 
         function validateInventory(region, items) {

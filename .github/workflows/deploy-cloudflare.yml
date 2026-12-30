@@ -65,7 +65,10 @@ jobs:
         env:
           MIN_RUN: ${{ github.event.workflow_run.name == 'Refresh Inventory' && github.event.workflow_run.run_number || 0 }}
           R2_WEB: ${{ vars.CASK_WATCH_R2_WEB }}
-        run: bash scripts/stage-inventory.sh
+        run: |
+          bash scripts/stage-inventory.sh
+          # R2 already serves compact reports. Pages needs its own.
+          if [[ "$R2_WEB" != true ]]; then node scripts/compact-stock.cjs deploy; fi
 
       - name: Stage only the frontend when the protected stock routes are active
         if: vars.CASK_WATCH_R2_WEB == 'true'
