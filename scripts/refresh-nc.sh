@@ -12,7 +12,7 @@ case "${NC_BOARDS:-wake}" in
 esac
 
 # The workflow stages the last successful main pair. Preserve the exact VA
-# bytes, including the observation dates, while its inventory path is disallowed.
+# bytes, including the observation dates, for runs that do not check Virginia.
 dated_report() {
   jq -e 'length > 0 and all(.[];
     .["@timestamp"] | type == "string" and
@@ -21,7 +21,7 @@ dated_report() {
 }
 dated_report deploy/inventory-va.json
 cp deploy/inventory-va.json .
-echo "::warning::Virginia collection paused. Keeping the last published observations with their original dates."
+echo "Starting from the last published Virginia observations with their original dates."
 
 # Publish only the latest evidence for each active code. Earlier observations,
 # including products removed from the watch, stay in the history file.

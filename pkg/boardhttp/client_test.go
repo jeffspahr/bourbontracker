@@ -108,6 +108,50 @@ func TestStopWithoutRetry(t *testing.T) {
 	}
 }
 
+func TestTargetedLookup(t *testing.T) {
+	const lookup = "https://www.abc.virginia.gov/webapi/inventory/mystore"
+	synctest.Test(t, func(t *testing.T) {
+		withTransport(t, func(r *http.Request) *http.Response {
+			if r.URL.Path == "/robots.txt" {
+				return response(200, "User-agent: *\nDisallow: /webapi/\n")
+			}
+			return response(200, "[]")
+		})
+		resp, err := New().Get(lookup + "?storeNumbers=3")
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		for _, other := range []string{lookup + "/all", "https://www.abc.virginia.gov/webapi/other", "https://board.test/webapi/inventory/mystore"} {
+			if _, err := New().Get(other); err == nil || !strings.Contains(err.Error(), "robots.txt disallows") {
+				t.Fatalf("exception reached %s: %v", other, err)
+			}
+		}
+	})
+	// A refusal of either request still stops the lookup.
+	for _, denied := range []string{"/robots.txt", "/webapi/inventory/mystore"} {
+		synctest.Test(t, func(t *testing.T) {
+			calls := 0
+			withTransport(t, func(r *http.Request) *http.Response {
+				calls++
+				if r.URL.Path == denied {
+					return response(403, "Forbidden")
+				}
+				return response(200, "User-agent: *\nDisallow: /webapi/\n")
+			})
+			var pause *Cooldown
+			_, err := New().Get(lookup)
+			before := calls
+			if !errors.As(err, &pause) || !pause.Active() {
+				t.Fatalf("lost refusal of %s: %v", denied, err)
+			}
+			if _, err = New().Get(lookup); err == nil || calls != before {
+				t.Fatalf("retried after refusal of %s", denied)
+			}
+		})
+	}
+}
+
 func TestRobotsFailure(t *testing.T) {
 	for _, code := range []int{200, 301, 401, 403, 429, 503} {
 		calls := 0

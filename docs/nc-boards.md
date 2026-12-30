@@ -156,7 +156,7 @@ All live inventory clients identify Cask Watch, check crawler rules, avoid redir
 - HTTP 429 or a server-specified retry delay stops the current run. A later run waits at least six hours and honors longer server delays, including HTTP dates.
 - HTTP 401 and 403 pause that source pending review. The saved stage distinguishes a crawler rules check from a data lookup. Only remove the affected source’s `stop` entry once the supported access method is verified.
 - `inventory-checks.state` stores checks and restrictions for all outputs in the same directory. The warehouse has its own entry and falls back to the last known catalog when unavailable.
-- The workflow refreshes NC and retains the last dated Virginia report while [Virginia collection is paused](inventory-access.md#virginia). The separate `inventory-checks` Actions artifact holds completed NC stock, its catalog and access state. Keep it out of the website. Artifacts follow repository visibility and retention limits.
+- The workflow refreshes NC and retains the last dated Virginia report between its [daily checks](inventory-access.md#virginia). The separate `inventory-checks` Actions artifact holds completed NC stock, its catalog and access state. Keep it out of the website. Artifacts follow repository visibility and retention limits.
 - A combined CLI invocation still checks both regions before writing stock. For NC alone use `-va=false`. Only a complete pair can publish.
 
 ## More sources
