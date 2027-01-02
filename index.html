@@ -1075,6 +1075,7 @@
         let selectedRegion = 'all';
         let selectedBoard = 'all';
         let selectedListing = 'all';
+        let automaticAllocation = false;
         let regionInitialized = false;
         let inventoryRequest;
         let listingInventory = [];
@@ -1352,6 +1353,17 @@
                 return;
             }
 
+            // A shared watchlist opens just for this visit. Keep the saved region intact.
+            const boardId = new URLSearchParams(window.location.search).get('board');
+            const requested = boardWatches.find(board => board.id === boardId);
+            if (requested) {
+                selectedRegion = 'NC';
+                selectedBoard = requested.name;
+                document.getElementById('region-select').value = 'NC';
+                regionInitialized = true;
+                return;
+            }
+
             try {
                 let storedRegion = null;
                 try {
@@ -1406,6 +1418,7 @@
 
                 // Auto-select "Allocation" filter for NC users
                 if (closestRegion === 'NC') {
+                    automaticAllocation = true;
                     selectedListing = 'Allocation';
                     const listingSelect = document.getElementById('listing-select');
                     if (listingSelect) {
@@ -2191,10 +2204,20 @@
 
         function filterByBoard() {
             selectedBoard = document.getElementById('board-select').value;
+            // The location default can hide every bottle on a small board.
+            if (automaticAllocation && selectedListing === 'Allocation' && selectedBoard !== 'all' && !selectedProducts.size) {
+                const rows = boardInventory();
+                if (rows.length && !rows.some(matchesNCListing)) {
+                    document.getElementById('listing-select').value = 'all';
+                    filterByListing();
+                    return;
+                }
+            }
             refreshFilters();
         }
 
         function filterByListing() {
+            automaticAllocation = false;
             const select = document.getElementById('listing-select');
             selectedListing = select.value;
             refreshFilters();

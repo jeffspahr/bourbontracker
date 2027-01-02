@@ -121,6 +121,7 @@ function application(fetch) {
         console: { log() {}, error() {}, warn() {} },
         URLSearchParams,
         AbortController,
+        AbortSignal,
         setTimeout,
         clearTimeout,
         fetch: async (url, options) => published(url, fetch(url, options)),
@@ -1592,6 +1593,42 @@ test('New Hanover displays the dated ABCGo watch and store counts without reques
     assert.match(copied, /No exact match/);
     assert.equal(calls.length, 1);
     assert.match(calls[0], /inventory-nc/);
+});
+
+test('a watchlist link opens on All Types without geolocation or changing the saved region', async () => {
+    const calls = [];
+    const app = application(async url => { calls.push(url); return response([]); });
+    app.context.window.location.search = '?board=newhanover';
+    app.context.localStorage = { getItem: () => 'VA', setItem: () => { calls.push('saved'); } };
+    embedNewHanover(app, require('../reports/new-hanover.json'));
+    await app.run('regionInitialized = false; loadInventory()');
+    assert.equal(app.getElement('region-select').value, 'NC');
+    assert.equal(app.getElement('board-select').value, 'New Hanover');
+    assert.equal(app.run('selectedListing'), 'all');
+    assert.equal(app.run('stores.length'), 9);
+    assert.deepEqual(calls, ['inventory-nc.json']);
+    app.getElement('region-select').value = 'VA';
+    await app.run('filterByRegion()');
+    assert.equal(app.run('selectedBoard'), 'all');
+    assert.equal(app.run('selectedRegion'), 'VA');
+});
+
+test('opening a board can clear an empty location default but keeps an explicit Allocation choice', async () => {
+    const app = application(async url => url.includes('ipapi.co')
+        ? response({ latitude: 34.22, longitude: -77.94 })
+        : response([ncRow('Wake', '18366', '1')]));
+    embedNewHanover(app, require('../reports/new-hanover.json'));
+    await app.run('regionInitialized = false; loadInventory()');
+    assert.equal(app.run('selectedListing'), 'Allocation');
+    selectBoard(app, 'New Hanover');
+    assert.equal(app.getElement('listing-select').value, 'all');
+    assert.equal(app.run('stores.length'), 9);
+    selectBoard(app, 'Wake');
+    app.getElement('listing-select').value = 'Allocation';
+    app.run('filterByListing()');
+    selectBoard(app, 'New Hanover');
+    assert.equal(app.getElement('listing-select').value, 'Allocation');
+    assert.match(app.getElement('empty-message').textContent, /New Hanover.*All Types/);
 });
 
 test('a partial or mismatched ABCGo snapshot cannot clear Wake or supply misleading counts', async () => {
