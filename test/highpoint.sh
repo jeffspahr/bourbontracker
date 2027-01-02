@@ -62,14 +62,17 @@ for f in "${hp[@]}"; do cmp "$snapshot/$f" "$f"; done
 prepare  # Same CSV replay.
 for f in "${hp[@]}"; do cmp "$snapshot/$f" "$f"; done
 
-# Both watchlists and a visible history file on the same deployment.
+# All three watchlists and a visible history file on the same deployment.
 cp "$root/index.html" deploy/
+node "$root/scripts/embed-watch.cjs" deploy/index.html --new-hanover
 node "$root/scripts/embed-watch.cjs" deploy/index.html durham-watch.json
 node "$root/scripts/highpoint.cjs" . deploy
-python3 - <<'PY'
-import csv,json,re
+python3 - "$root/reports/new-hanover.json" <<'PY'
+import csv,json,re,sys
 from pathlib import Path
 html = Path("deploy/index.html").read_text()
+for kind, rows in json.loads(Path(sys.argv[1]).read_text()).items():
+    assert json.loads(re.search(r'id="newhanover-'+kind+r'">(.+?)</script>', html)[1]) == rows
 for name, size in [("durham-watch",1), ("highpoint-watch",15), ("highpoint-stock",2)]:
     values = json.loads(re.search(r'id="'+name+r'">(.+?)</script>', html)[1])
     assert len(values) == size

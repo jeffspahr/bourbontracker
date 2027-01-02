@@ -1,15 +1,15 @@
 # North Carolina ABC board coverage
 
-Cask Watch combines local board results under North Carolina. The production Wake and Virginia reports remain compatible with clients that only support those regions. The website adds Durham and High Point stock and watchlists from the same numbered refresh. Select **North Carolina** and choose an **ABC board** when multiple boards are covered. The picker, list, map and totals filter the saved file locally. A missing result can mean a board did not check that bottle. Switching boards keeps the selected bottle visible even when the new board has no report.
+Cask Watch combines local board results under North Carolina. The production Wake and Virginia reports remain compatible with clients that only support those regions. The website adds Durham and High Point watchlists from the same numbered refresh and a separate dated report for New Hanover. Select **North Carolina** and choose an **ABC board** when multiple boards are covered. The picker, list, map and totals filter the saved file locally. A missing result can mean a board did not check that bottle. Switching boards keeps the selected bottle visible even when the new board has no report.
 
-## Coverage reviewed December 28, 2026
+## Board coverage
 
 | Source | Available evidence | How Cask Watch uses it |
 | --- | --- | --- |
 | [Wake](https://wakeabc.com/search-our-inventory/) | Search by five-digit NC code, store address, quantity and bottle price | Existing catalog tracker. Shelf history and confidence apply only to Wake. |
 | [Durham](https://www.durhamabc.com/products/18366) | Per-code pages with a PLU, store table, board totals and prices | Opt-in live watchlist. Store IDs and addresses must agree with the [store directory](https://www.durhamabc.com/stores). [Drops](https://www.durhamabc.com/drops) are events, separate from stock. |
 | [High Point](https://highpointabc.com/pages/view-inventory) | Per-code counts for seven stores, sizes and prices | [Manually checked watchlist and downloadable history](#high-point-stock-reports). The report does not distinguish customer channels. |
-| [New Hanover](https://nh.abcgo.app/) | Product totals and nine [store locations](https://www.newhanovercountyabc.com/locations-hours/). Sample records were dated October 25. | A pilot returned HTTP 403. Live checks stopped. Local imports only. The board also takes [monthly store counts](inventory-access.md#new-hanover). |
+| [New Hanover](https://nh.abcgo.app/) | Product totals and nine [store locations](https://www.newhanovercountyabc.com/locations-hours/). | [Manual ABCGo watchlist](#new-hanover-imports). All counts need verification. The board also takes [monthly store counts](inventory-access.md#new-hanover). |
 | [Mecklenburg](https://www.meckabc.com/) | Public product search. Its [search code](https://www.meckabc.com/_assets_/js/scripts.js) uses a provider whose [crawler rules](https://cms.revize.com/robots.txt) disallow automated requests. | Manual search. Look for an independent export. |
 | [Greensboro](https://www.greensboroabc.com/) | The [shop FAQ](https://shop.greensboroabc.com/faq) limits online availability of allocated products. The [shop terms](https://shop.greensboroabc.com/terms-of-service) require consent for redistribution. | Manual lookup only. |
 | [NC warehouse](https://abc2.nc.gov/StoresBoards/Stocks) | Product codes, listings and cases at the state warehouse | Catalog metadata only. A zero case count cannot clear a store's bottles. |
@@ -134,6 +134,12 @@ The [Commission list](https://abc2.nc.gov/StoresBoards/BoardList) identifies the
 | Brookridge Lane | 8 | 3318 Brookridge Lane | High Point |
 
 ## New Hanover imports
+
+The [dated ABCGo snapshot](../reports/new-hanover.json) covers the same 15 codes as Durham and High Point. Each time records when we read the public search or store table. The board does not show when stores counted the bottles. All New Hanover counts appear under **To verify**. A search without an exact product and size has no quantity.
+
+Match each positive result by NC code, size and street. Check the number of stores and sum of their quantities against the search totals. Use the board directory address for Castle Hayne (6015). Deployments embed the saved report without contacting ABCGo or changing any times. Automated access remains paused after HTTP 403.
+
+### Local exports
 
 Supply an existing export directory with `<code>.search.json` for each selected code and `<code>.details.json` for each exact, positive retail match. The files contain the source's JSON arrays. A valid empty search is `[]`. Check the provenance and any applicable terms for the files. A board’s monthly count report may use a different format. This command makes no website requests.
 

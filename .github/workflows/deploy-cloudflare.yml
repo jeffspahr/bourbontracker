@@ -16,6 +16,7 @@ on:
       - 'social-preview.svg'
       - 'scripts/stage-inventory.sh'
       - 'scripts/embed-watch.cjs'
+      - 'reports/new-hanover.json'
       - 'scripts/highpoint.cjs'
       - '.github/workflows/deploy-cloudflare.yml'
 
@@ -86,6 +87,8 @@ jobs:
           cp favicon.svg social-preview.svg logo*.svg deploy/
           # Inject API key directly into index.html (bypasses Cloudflare Access issue)
           sed 's|<script src="config.js".*</script>|<script>const GOOGLE_MAPS_API_KEY = "${{ secrets.GOOGLE_MAPS_API_KEY }}"; loadGoogleMaps();</script>|' index.html > deploy/index.html
+          # Keep ABCGo's original observation times across later regional refreshes.
+          node scripts/embed-watch.cjs deploy/index.html --new-hanover
           # Include the small board report even when the two regional files come from R2.
           for snapshot in snapshots/inventory-*; do
             if [[ -f "$snapshot/durham-watch.json" ]]; then
