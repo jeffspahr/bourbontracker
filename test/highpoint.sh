@@ -16,7 +16,7 @@ echo '[{"productId":"17720","productName":"Bottle","status":"not_listed","observ
 codes=$(cat "$root/cmd/tracker/durham-watch.txt")
 jq -n --arg codes "$codes" '$codes|split(",")|map({nc_code:.,brand_name:"Bottle",size:".75L",listing_type:"Listed"})' > "$snapshot/nc-catalog.json"
 hp=(high-point-history.jsonl highpoint-watch.json inventory-highpoint.json)
-prepare() { bash "$root/scripts/prepare-highpoint.sh"; }
+prepare() { bash "$root/scripts/prepare-boards.sh"; }
 validate() { bash "$root/scripts/stage-inventory.sh" --check-refresh; }
 reject() {
   if "$@" >error.log 2>&1; then echo "Expected rejection: $*"; exit 1; fi
@@ -38,7 +38,7 @@ first=2025-12-01T01:02:03Z
     fi
   done
 } > capture.csv
-export HIGHPOINT_ONLY=true HIGHPOINT_CSV
+export IMPORT_ONLY=true HIGHPOINT_CSV
 HIGHPOINT_CSV=$(cat capture.csv)
 DURHAM_ONLY=true reject prepare
 CACHED_ONLY=true reject prepare
@@ -57,14 +57,14 @@ node "$root/scripts/highpoint.cjs" "$snapshot" --due > due.tsv
 [[ $(wc -l < due.tsv) -eq 15 ]]
 grep -q $'^due\t2025-12-02T01:02:03.000Z\t17720\t' due.tsv
 rm "${hp[@]}"
-HIGHPOINT_ONLY=false HIGHPOINT_CSV='' prepare
+IMPORT_ONLY=false HIGHPOINT_CSV='' prepare
 for f in "${hp[@]}"; do cmp "$snapshot/$f" "$f"; done
 prepare  # Same CSV replay.
 for f in "${hp[@]}"; do cmp "$snapshot/$f" "$f"; done
 
 # All three watchlists and a visible history file on the same deployment.
 cp "$root/index.html" deploy/
-node "$root/scripts/embed-watch.cjs" deploy/index.html --new-hanover
+node "$root/scripts/embed-watch.cjs" deploy/index.html --new-hanover .
 node "$root/scripts/embed-watch.cjs" deploy/index.html durham-watch.json
 node "$root/scripts/highpoint.cjs" . deploy
 python3 - "$root/reports/new-hanover.json" <<'PY'
@@ -95,7 +95,7 @@ reject validate
 cp "$snapshot/high-point-history.jsonl" .
 mv "$snapshot/highpoint-watch.json" saved
 reject prepare
-HIGHPOINT_ONLY=false HIGHPOINT_CSV='' reject prepare
+IMPORT_ONLY=false HIGHPOINT_CSV='' reject prepare
 mv saved "$snapshot/highpoint-watch.json"
 
 # An unmatched new search clears the old positive without inventing zeros.

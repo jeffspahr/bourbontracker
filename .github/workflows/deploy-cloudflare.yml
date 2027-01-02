@@ -17,6 +17,8 @@ on:
       - 'scripts/stage-inventory.sh'
       - 'scripts/embed-watch.cjs'
       - 'reports/new-hanover.json'
+      - 'scripts/new-hanover.cjs'
+      - 'scripts/stock-validation.cjs'
       - 'scripts/highpoint.cjs'
       - '.github/workflows/deploy-cloudflare.yml'
 
@@ -29,8 +31,7 @@ jobs:
     if: >-
       github.ref == 'refs/heads/main' &&
       (github.event_name != 'workflow_run' ||
-       ((vars.CASK_WATCH_R2_WEB != 'true' || vars.NC_BOARDS != '' || vars.CASK_WATCH_HIGHPOINT == 'true') &&
-        github.event.workflow_run.conclusion == 'success' &&
+       (github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.head_repository.full_name == github.repository))
     concurrency:
       group: cask-watch-production
@@ -44,7 +45,6 @@ jobs:
           ref: refs/heads/main
 
       - name: Download latest inventory artifacts
-        if: vars.CASK_WATCH_R2_WEB != 'true' || vars.NC_BOARDS == 'wake,durham' || vars.CASK_WATCH_HIGHPOINT == 'true'
         uses: dawidd6/action-download-artifact@v28
         with:
           workflow: inventory-refresh.yml
@@ -55,14 +55,12 @@ jobs:
           path: snapshots
 
       - name: Add the latest Virginia report
-        if: vars.CASK_WATCH_R2_WEB != 'true' || vars.NC_BOARDS == 'wake,durham' || vars.CASK_WATCH_HIGHPOINT == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           MIN_VIRGINIA: ${{ github.event.workflow_run.name == 'Refresh Virginia' && github.event.workflow_run.run_number || 0 }}
         run: bash scripts/latest-virginia.sh
 
       - name: Verify the latest report from each region
-        if: vars.CASK_WATCH_R2_WEB != 'true' || vars.NC_BOARDS == 'wake,durham' || vars.CASK_WATCH_HIGHPOINT == 'true'
         env:
           MIN_RUN: ${{ github.event.workflow_run.name == 'Refresh Inventory' && github.event.workflow_run.run_number || 0 }}
           R2_WEB: ${{ vars.CASK_WATCH_R2_WEB }}
@@ -82,15 +80,15 @@ jobs:
       - name: Prepare deployment with embedded API key
         env:
           HIGHPOINT_ENABLED: ${{ vars.CASK_WATCH_HIGHPOINT }}
+          NEW_HANOVER_REQUIRED: ${{ vars.CASK_WATCH_NEWHANOVER }}
         run: |
           # Copy static files
           cp favicon.svg social-preview.svg logo*.svg deploy/
           # Inject API key directly into index.html (bypasses Cloudflare Access issue)
           sed 's|<script src="config.js".*</script>|<script>const GOOGLE_MAPS_API_KEY = "${{ secrets.GOOGLE_MAPS_API_KEY }}"; loadGoogleMaps();</script>|' index.html > deploy/index.html
-          # Keep ABCGo's original observation times across later regional refreshes.
-          node scripts/embed-watch.cjs deploy/index.html --new-hanover
           # Include the small board report even when the two regional files come from R2.
           for snapshot in snapshots/inventory-*; do
+            node scripts/embed-watch.cjs deploy/index.html --new-hanover "$snapshot"
             if [[ -f "$snapshot/durham-watch.json" ]]; then
               node scripts/embed-watch.cjs deploy/index.html "$snapshot/durham-watch.json"
             fi

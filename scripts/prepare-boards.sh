@@ -1,5 +1,5 @@
 #!/bin/bash
-# Reuse the last complete High Point report. An explicit CSV is an offline
+# Carry forward both dated board reports. An explicit CSV is an offline
 # import, never a reason to check the other boards or change their caches.
 set -euo pipefail
 shopt -s nullglob
@@ -17,19 +17,28 @@ for name in "${files[@]}"; do
   if [[ -e "$previous/$name" ]]; then cp "$previous/$name" .; fi
 done
 
-if [[ ${HIGHPOINT_ONLY:-false} != true ]]; then
-  [[ -z ${HIGHPOINT_CSV:-} ]] || { echo "::error::Unexpected High Point input."; exit 1; }
-  exit 0
-fi
-if [[ -z ${HIGHPOINT_CSV:-} || ${CACHED_ONLY:-false} == true || ${DURHAM_ONLY:-false} == true ]]; then
-  echo "::error::Submit a High Point capture by itself."
+if [[ -n ${NEW_HANOVER_CSV:-} && -n ${HIGHPOINT_CSV:-} ]]; then
+  echo "::error::Submit a single board at a time."
   exit 1
 fi
+if [[ ${IMPORT_ONLY:-false} == true ]]; then
+  if [[ -z "${HIGHPOINT_CSV:-}${NEW_HANOVER_CSV:-}" || ${CACHED_ONLY:-false} == true || ${DURHAM_ONLY:-false} == true ]]; then
+    echo "::error::Submit a dated capture by itself."
+    exit 1
+  fi
+elif [[ -n "${HIGHPOINT_CSV:-}${NEW_HANOVER_CSV:-}" ]]; then
+  echo "::error::Unexpected board input."
+  exit 1
+fi
+
+node "$here/scripts/new-hanover.cjs" --prepare "$previous"
+[[ ${IMPORT_ONLY:-false} == true ]] || exit 0
 
 cp "$previous"/{inventory-nc.json,inventory-va.json,nc-catalog.json} .
 for name in durham-watch.json inventory-durham.json; do
   if [[ -f "$previous/$name" ]]; then cp "$previous/$name" .; fi
 done
+[[ -n ${HIGHPOINT_CSV:-} ]] || exit 0
 capture=$(mktemp)
 trap 'rm -f "$capture"' EXIT
 printf '%s\n' "$HIGHPOINT_CSV" > "$capture"

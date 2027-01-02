@@ -107,6 +107,8 @@ A store key combines state, board and store ID. Older Wake rows use the county a
 
 [High Point](cmd/highpoint-import) imports manually observed report rows into a dated ledger. The [release workflow](docs/nc-boards.md#verify-and-publish) keeps that ledger, its latest 15 checks and its positive store counts together in the numbered inventory artifact. Pages verifies both views against the ledger before embedding them and exporting the store history. This path makes no provider requests.
 
+[New Hanover](scripts/new-hanover.cjs) imports supplied CSV observations. Its [original watchlist](reports/new-hanover.json) fixes the first 15 product identities and nine store locations. The refresh copies each unique product check into `new-hanover-history.jsonl` in the numbered inventory artifact. The latest check per code determines what Pages and Stash show. Additional catalog codes are available in the history download. [Capture and rollout](docs/nc-boards.md#new-hanover-imports) require no ABCGo requests from the application.
+
 ## Running Trackers
 
 ### Command Line Flags
@@ -159,6 +161,7 @@ A store key combines state, board and store ID. Older Wake rows use the county a
 | Wake | 1 second | 5,000 requests |
 | Virginia | 1 second | 1,000 requests |
 | Durham, NC warehouse and new hosts | 2 seconds | 64 requests |
+| New Hanover and High Point imports | Offline | 0 board requests |
 
 The client checks crawler rules before fetching inventory. Missing rules (HTTP 404 or 410) use local limits. Denied paths, unreadable rules and redirects stop lookups. HTTP 401 and 403 require access review. HTTP 429 or a Retry-After header stops requests for the run and records the later of six hours or the server's deadline. A fresh run checks the saved restrictions before scanning. The [rollout guide](docs/nc-boards.md#rollout-and-access-restrictions) covers recovery.
 
@@ -174,7 +177,7 @@ The client checks crawler rules before fetching inventory. Missing rules (HTTP 4
 
 ### Frontend deployment
 
-With the [private stock publisher](cloudflare/DEPLOYMENT.md#private-stock-publisher) enabled, a separate job validates a successful pair and publishes it through an authenticated Worker. With `CASK_WATCH_R2_WEB=true`, R2 serves the Wake and Virginia reports. Pages embeds the board watchlists and combines their counts with Wake after validating the NC report. Native clients can request `inventory-durham.json` and `inventory-newhanover.json` separately. Durham comes from the refresh artifact. New Hanover comes from the [same dated ABCGo report as Pages](reports/new-hanover.json). The Wake and Virginia reports remain unchanged.
+With the [private stock publisher](cloudflare/DEPLOYMENT.md#private-stock-publisher) enabled, a separate job validates a successful pair and publishes it through an authenticated Worker. With `CASK_WATCH_R2_WEB=true`, R2 serves the Wake and Virginia reports. Pages embeds the board watchlists and combines their counts with Wake after validating the NC report. Native clients can request `inventory-durham.json` and `inventory-newhanover.json` separately. Both use the numbered NC refresh artifact. The Wake and Virginia reports remain unchanged.
 
 Published reports use one [compact format](scripts/compact-stock.cjs) on Pages, in R2 and in Stash. The tracker’s own files, which the refresh workflows pass between runs, keep one full row per count.
 

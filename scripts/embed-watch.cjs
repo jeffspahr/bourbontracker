@@ -49,9 +49,17 @@ function embed(html, id, rows) {
 }
 
 if (require.main === module) {
-    const [, , htmlPath, watchPath] = process.argv;
+    const [, , htmlPath, watchPath, snapshot] = process.argv;
     const newHanover = watchPath === '--new-hanover';
-    const { stock, watch } = newHanover ? require('../reports/new-hanover.json') : readDurham(watchPath);
+    let stock, watch;
+    if (newHanover) {
+        const { readNewHanover, historyCSV } = require('./new-hanover.cjs');
+        const { history, report } = readNewHanover(snapshot);
+        ({ rows: stock, watch } = report);
+        writeFileSync(join(dirname(htmlPath), 'new-hanover-history.csv'), historyCSV(history));
+    } else {
+        ({ stock, watch } = readDurham(watchPath));
+    }
     const html = embed(readFileSync(htmlPath, 'utf8'), newHanover ? 'newhanover-watch' : 'durham-watch', watch);
     writeFileSync(htmlPath, embed(html, newHanover ? 'newhanover-stock' : 'nc-board-stock', stock));
 }
