@@ -29,7 +29,12 @@ For a manual run, open **Actions**, select the workflow, choose **Run workflow**
 
 The [publisher](../.github/workflows/publish-stock.yml) is off until configured. After a successful NC or Virginia refresh on `main`, it downloads the latest NC artifact, adds the newest Virginia report, checks both regions using [the same validator](../scripts/stage-inventory.sh), converts them to the [compact format](../ARCHITECTURE.md#frontend-deployment) and uploads Wake and Virginia. A manual run reuses the latest successful refresh without querying stores. The catalog and rolling history stay in Actions.
 
-When the artifact also contains both Durham files, the [publisher](../scripts/publish-stock.cjs) checks them with the [Pages validator](../scripts/embed-watch.cjs) and validates store details before requesting an identity. It uploads `inventory-durham.json` in the same compact format, with the `watch` array added, before committing the original `nc` and `va` digests. Deploy support for the optional upload in the stock service first. A retry can add Durham to an already published pair for the same run. If both files are absent the original two-report flow applies. An incomplete or invalid Durham snapshot stops publication.
+The [publisher](../scripts/publish-stock.cjs) validates the board reports before requesting an identity. These compact reports add a `watch` array and leave the `nc` and `va` commit digests unchanged.
+
+- `inventory-durham.json` combines the artifact's two Durham files when present. The [Pages validator](../scripts/embed-watch.cjs) checks their coverage. An incomplete pair stops publication.
+- `inventory-newhanover.json` uses the same [dated ABCGo observations](../reports/new-hanover.json) as Pages. The publisher checks the location and quantity totals for each product. A search without an exact match carries no quantity. Replaying the report keeps the original check times and makes no requests to ABCGo.
+
+Deploy support for each board and its lookup in the stock service first. Run **Publish regional stock** on `main` to add a missing board to the current publication. A run accepts identical retries but rejects changes to a report it already holds. Publish revised counts with the next regional run.
 
 The publisher also uploads one [product lookup](../scripts/product-index.cjs) per region as `products-<region>.txt` for stock questions in Stash chats. Deploy support in the stock service first. If a lookup upload fails, the reports are still published and the job then fails. A manual run retries it.
 

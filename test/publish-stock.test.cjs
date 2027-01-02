@@ -17,7 +17,7 @@ function fixture(t) {
     fs.copyFileSync(path.join(__dirname, 'new-inventory-nc.json'), path.join(directory, 'inventory-nc.json'));
     fs.writeFileSync(path.join(directory, 'inventory-va.json'), '[]\n');
     fs.writeFileSync(path.join(directory, 'nc-catalog.json'), '[]');
-    return { origin, directory, run: '42' };
+    return { origin, directory, run: '42', newHanover: null };
 }
 
 const observedAt = '2026-12-26T00:00:03.987654321Z';
@@ -127,6 +127,90 @@ test('a replay adds only current Durham stock and coverage, with identical origi
     });
     assert.doesNotMatch(bytes.toString(), /history|extra/);
     assert.ok(!fs.existsSync(path.join(input.directory, 'inventory-durham.json')));
+});
+
+test('replaying the checked-in New Hanover watch adds just the board report and chat lookup', async t => {
+    const input = fixture(t);
+    writeDurham(input.directory, [stock], watch);
+    const calls = [];
+    const replay = async () => {
+        await publishStock({
+            ...input, getIDToken: async () => 'test',
+            request: async (url, { method, body, headers }) => {
+                calls.push({ url, method, body, headers });
+                return new Response(null);
+            }
+        });
+        return calls.splice(0);
+    };
+    const prior = await replay();
+    delete input.newHanover; // Use the same snapshot and options as the workflow.
+    const published = await replay();
+    assert.deepEqual(await replay(), published);
+    assert.deepEqual(published.filter(call => !call.url.includes('-newhanover.')), prior);
+    const [report, lookup] = published.filter(call => call.url.includes('-newhanover.'));
+    const source = require('../reports/new-hanover.json');
+    assert.equal(report.method, 'PUT');
+    assert.equal(report.url, origin + '/publish/42/inventory-newhanover.json');
+    const bytes = gunzipSync(report.body);
+    assert.equal(report.headers['X-Inventory-SHA256'], createHash('sha256').update(bytes).digest('hex'));
+    assert.deepEqual(JSON.parse(bytes), { ...compactStock(source.stock, 'NC'), watch: source.watch });
+    assert.equal(lookup.method, 'PUT');
+    assert.equal(lookup.url, origin + '/publish/42/products-newhanover.txt');
+    assert.equal(lookup.body.toString(), productIndex(source.stock));
+    assert.equal(lookup.headers['X-Content-SHA256'], createHash('sha256').update(lookup.body).digest('hex'));
+    assert.equal(published.at(-1).url, origin + '/publish/42/commit');
+});
+
+test('unknown New Hanover searches have no counts, and a conflicting board upload stops publication', async t => {
+    const input = fixture(t);
+    input.newHanover = {
+        watch: require('../reports/new-hanover.json').watch.map(({ productId, productName, observedAt }) =>
+            ({ productId, productName, observedAt, status: 'no_exact_match' })),
+        stock: []
+    };
+    const calls = [];
+    await assert.rejects(publishStock({
+        ...input, getIDToken: async () => 'test',
+        request: async (url, { body }) => {
+            const name = new URL(url).pathname.split('/').pop();
+            calls.push(name);
+            if (name !== 'inventory-newhanover.json') return new Response(null);
+            assert.deepEqual(JSON.parse(gunzipSync(body)), {
+                state: 'NC', stores: [], products: [], watch: input.newHanover.watch
+            });
+            return new Response(null, { status: 409 });
+        }
+    }), /inventory-newhanover.json .*409/);
+    assert.deepEqual(calls, ['inventory-nc.json', 'inventory-va.json', 'inventory-newhanover.json']);
+});
+
+test('invalid New Hanover counts or coverage stop before identity or upload', async t => {
+    const input = fixture(t);
+    input.getIDToken = () => assert.fail('unexpected identity request');
+    input.request = () => assert.fail('unexpected upload');
+    for (const change of [
+        ({ watch }) => watch.pop(),
+        ({ watch }) => { watch[0].productId = '99999'; },
+        ({ watch }) => { watch[0].observedAt = '2026-02-30T12:00:00Z'; },
+        ({ watch }) => { watch.find(item => item.status === 'no_exact_match').quantity = 0; },
+        ({ watch }) => { watch.find(item => item.status === 'no_exact_match').status = 'out_of_stock'; },
+        ({ watch }) => { watch.find(item => item.status === 'stocked').locations++; },
+        ({ stock }) => stock.pop(),
+        ({ stock }) => stock.push(stock[0]),
+        ({ stock }) => { stock[0]['bt.quantity']++; },
+        ({ stock }) => { stock[0]['@timestamp'] = observedAt; },
+        ({ stock }) => { stock[0]['bt.board'] = 'Durham'; },
+        ({ stock }) => { stock[0]['bt.storeId'] = 'newhanover-store-003'; },
+        ({ stock }) => { stock.find(row => row['bt.mixedUse'])['bt.mixedUse'] = false; },
+        ({ stock }) => { stock[0]['bt.sourceDate'] = '2026-10-25'; },
+        ({ stock }) => { stock[0]['geo.location'].lat = 91; },
+        ({ stock }) => { stock[0]['bt.storeurl'] = 'https://example.com/'; }
+    ]) {
+        const report = structuredClone(require('../reports/new-hanover.json'));
+        change(report);
+        await assert.rejects(publishStock({ ...input, newHanover: report }), /New Hanover/);
+    }
 });
 
 test('Durham coverage with no positive counts is still uploaded and any upload failure stops the commit', async t => {

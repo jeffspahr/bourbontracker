@@ -174,7 +174,7 @@ The client checks crawler rules before fetching inventory. Missing rules (HTTP 4
 
 ### Frontend deployment
 
-With the [private stock publisher](cloudflare/DEPLOYMENT.md#private-stock-publisher) enabled, a separate job validates a successful pair and publishes it through an authenticated Worker. With `CASK_WATCH_R2_WEB=true`, R2 serves the Wake and Virginia reports. Pages serves the small Durham board snapshot and watchlist together in both modes. The website combines them with Wake after validating the NC report. The publisher also combines the two Durham arrays into an optional `inventory-durham.json` report for native clients. The Wake and Virginia reports remain unchanged.
+With the [private stock publisher](cloudflare/DEPLOYMENT.md#private-stock-publisher) enabled, a separate job validates a successful pair and publishes it through an authenticated Worker. With `CASK_WATCH_R2_WEB=true`, R2 serves the Wake and Virginia reports. Pages embeds the board watchlists and combines their counts with Wake after validating the NC report. Native clients can request `inventory-durham.json` and `inventory-newhanover.json` separately. Durham comes from the refresh artifact. New Hanover comes from the [same dated ABCGo report as Pages](reports/new-hanover.json). The Wake and Virginia reports remain unchanged.
 
 Published reports use one [compact format](scripts/compact-stock.cjs) on Pages, in R2 and in Stash. The tracker’s own files, which the refresh workflows pass between runs, keep one full row per count.
 
@@ -187,7 +187,7 @@ Published reports use one [compact format](scripts/compact-stock.cjs) on Pages, 
 }
 ```
 
-Each `stock` entry is a store’s position in `stores`, then the quantity, previous quantity, time unchanged since (Unix seconds) and the board’s record date. Trailing unknown values are left off and earlier ones are `null`. Empty fields are omitted. A product without its own `checked` time uses the store’s, which is how Virginia is checked. Durham’s report adds `watch`.
+Each `stock` entry is a store’s position in `stores`, then the quantity, previous quantity, time unchanged since (Unix seconds) and the board’s record date. Trailing unknown values are left off and earlier ones are `null`. Empty fields are omitted. A product without its own `checked` time uses the store’s, which is how Virginia is checked. Durham and New Hanover add a `watch` array. New Hanover keeps `observedAt` for every search and includes `quantity` and `locations` only for positive matches. An unmatched search leaves availability unknown.
 
 R2 stores a version of each report under a publication number, the sum of the latest successful NC and Virginia run numbers. It rises when either region updates and stays the same on a retry. The publisher verifies lossless gzip compression when it reduces the payload. Original JSON hashes identify a complete pair regardless of storage encoding. A new client can read a single version without downloading or replaying earlier reports.
 
@@ -199,7 +199,7 @@ R2 stores a version of each report under a publication number, the sum of the la
 **Key Files**:
 - `.github/workflows/inventory-refresh.yml`: Inventory refresh workflow
 - `.github/workflows/refresh-virginia.yml`: Daily Virginia refresh workflow
-- `.github/workflows/publish-stock.yml`: Regional reports and optional Durham coverage using GitHub OIDC
+- `.github/workflows/publish-stock.yml`: Regional reports and separate Durham and New Hanover coverage using GitHub OIDC
 - `scripts/prepare-inventory.sh` restores the cache and builds the catalog. Run `bash test/prepare-inventory.sh` with jq to test it offline.
 - `.github/workflows/deploy-cloudflare.yml`: Frontend deploy workflow
 - `scripts/stage-inventory.sh --check-refresh` validates the assembled pair and optional Durham files before upload. Without arguments it checks the published snapshot number and both regional files before staging them. Run `bash test/stage-inventory.sh` and `bash test/refresh-nc.sh` with jq and Node.js to test these paths offline.
