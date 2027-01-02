@@ -121,6 +121,7 @@ function application(fetch) {
         console: { log() {}, error() {}, warn() {} },
         URLSearchParams,
         AbortController,
+        AbortSignal,
         setTimeout,
         clearTimeout,
         fetch: async (url, options) => published(url, fetch(url, options)),
@@ -1066,7 +1067,9 @@ test('boards share PLUs and isolate store IDs, confidence, directions and links'
     app.run("toggleProduct('NC:18366')");
     app.getElement('board-select').value = 'New Hanover';
     app.run('filterByBoard()');
-    assert.equal(app.getElement('total-items').textContent, '0');
+    assert.equal(app.getElement('bottle-label').textContent, 'To verify:');
+    assert.equal(app.getElement('total-items').textContent, '20');
+    assert.equal(app.getElement('verify-stat').hidden, true);
     assert.equal(app.getElement('other-counts').textContent, '20');
     assert.equal(app.getElement('unique-products').textContent, '1');
     assert.equal(app.getElement('freshness-label').textContent, 'Latest record:');
@@ -1102,12 +1105,33 @@ test('switching boards keeps a selected product even when there is no report', a
     assert.equal(app.run('stores.length'), 2);
 });
 
+test('New Hanover record dates never count as a live retail check', async () => {
+    const rows = [
+        ncRow('New Hanover', '27128', '002', { 'bt.sourceDate': '2026-12-29', 'bt.quantity': 8 }),
+        ncRow('New Hanover', '27127', '011', { 'bt.board': 'New Hanover', 'bt.mixedUse': true,
+            'bt.sourceDate': '2026-12-30', 'bt.quantity': 2 })
+    ];
+    const app = application(async () => response(rows));
+    await app.run("Date.now = () => Date.parse('2026-12-30T02:00:00Z'); selectedRegion = 'NC'; loadInventory()");
+    assert.equal(app.getElement('other-counts').textContent, '10');
+    assert.equal(app.getElement('last-updated').textContent, '2026-12-29');
+    assert.equal(app.run("allProducts['NC:27128'].other"), 8);
+    assert.match(app.run('copiedItem(stores[0].items[0])'), /to verify/);
+    assert.match(app.getElement('coverage-counts').textContent, /New Hanover/);
+
+    const missing = application(async () => response([ncRow('New Hanover', '27128', '002')]));
+    await missing.run("selectedRegion = 'NC'; loadInventory()");
+    assert.equal(missing.getElement('last-updated').textContent, 'Not available');
+    assert.equal(missing.getElement('other-counts').textContent, '3');
+});
+
 test('board records age after seven North Carolina calendar days, including DST', () => {
     const app = application();
     for (const [reported, now, stale] of [
         ['2026-12-20', '2026-12-27T01:00:00Z', false],
         ['2026-12-20', '2026-12-28T04:59:59Z', false],
         ['2026-12-20', '2026-12-28T05:00:00Z', true],
+        ['2026-12-28', '2026-12-28T04:59:59Z', true],
         ['2026-03-02', '2026-03-10T03:59:59Z', false],
         ['2026-03-02', '2026-03-10T04:00:00Z', true]
     ]) {
@@ -1510,6 +1534,164 @@ test('malformed High Point snapshots leave Wake and Durham usable', async () => 
         assert.equal(app.getElement('highpoint-coverage').hidden, true);
         assert.equal(app.getElement('durham-coverage').hidden, false);
     }
+});
+
+function embedNewHanover(app, { watch, stock }) {
+    app.getElement('newhanover-watch').textContent = JSON.stringify(watch);
+    app.getElement('newhanover-stock').textContent = JSON.stringify(stock);
+}
+
+test('New Hanover displays the dated ABCGo watch and store counts without requesting the provider', async () => {
+    const report = require('../reports/new-hanover.json');
+    const { stock, watch } = report;
+    const codes = fs.readFileSync(path.join(__dirname, '../cmd/tracker/durham-watch.txt'), 'utf8').trim().split(',');
+    assert.deepEqual(watch.map(p => p.productId), codes);
+    const calls = [];
+    const app = application(async url => {
+        calls.push(url);
+        return response([ncRow('Wake', '17720', '1')]);
+    });
+    embedNewHanover(app, report);
+    const newest = Math.max(...stock.map(item => Date.parse(item['@timestamp'])));
+    const lastSearch = Math.max(...watch.map(check => Date.parse(check.observedAt)));
+    assert.ok(lastSearch <= Date.now());
+    await app.run(`Date.now = () => ${lastSearch + 1000}; selectedRegion = 'NC'; loadInventory()`);
+    const total = stock.reduce((sum, row) => sum + row['bt.quantity'], 0);
+    assert.equal(app.getElement('total-items').textContent, '3');
+    assert.equal(app.getElement('other-counts').textContent, total.toLocaleString());
+    selectBoard(app, 'New Hanover');
+    assert.equal(app.getElement('newhanover-coverage').hidden, false);
+    assert.equal(app.getElement('durham-coverage').hidden, true);
+    assert.equal(app.getElement('highpoint-coverage').hidden, true);
+    assert.match(app.getElement('coverage-title').textContent, /New Hanover · 15 watched/);
+    assert.equal(app.getElement('bottle-label').textContent, 'To verify:');
+    assert.equal(app.getElement('total-items').textContent, total.toLocaleString());
+    assert.equal(app.getElement('last-updated').textContent, app.run(`localCheckTime.format(${newest})`));
+    assert.equal(app.run('stores.length'), new Set(stock.map(item => item['bt.storeId'])).size);
+    const products = app.getElement('newhanover-products').children;
+    assert.equal(products.length, 15);
+    for (const item of products) {
+        const label = item.querySelector('strong').textContent;
+        const check = watch.find(row => label === row.productName + ' · ' + row.productId);
+        assert.equal(item.querySelector('time').dateTime, check.observedAt);
+        const status = item.querySelector('span').textContent;
+        if (check.status === 'stocked') {
+            assert.ok(status.startsWith(check.quantity + ' reported at ' + check.locations + ' store'));
+        } else {
+            assert.equal(status, 'No exact match');
+            assert.equal(check.quantity, undefined);
+        }
+    }
+    const store = app.run('storeDetails(stores[0])');
+    assert.equal(store.querySelector('.store-link').href, 'https://nh.abcgo.app/');
+    assert.ok(store.querySelectorAll('small').some(el => el.textContent.includes('ABCGo checked')));
+    let copied;
+    app.context.navigator = { clipboard: { writeText: async value => { copied = value; } } };
+    await app.getElement('newhanover-tools').querySelector('.copy-list').onclick();
+    assert.match(copied, /ABCGo check times .*verify before visiting/);
+    assert.match(copied, /reported at .*store/);
+    assert.match(copied, /No exact match/);
+    assert.equal(calls.length, 1);
+    assert.match(calls[0], /inventory-nc/);
+});
+
+test('a watchlist link opens on All Types without geolocation or changing the saved region', async () => {
+    const calls = [];
+    const app = application(async url => { calls.push(url); return response([]); });
+    app.context.window.location.search = '?board=newhanover';
+    app.context.localStorage = { getItem: () => 'VA', setItem: () => { calls.push('saved'); } };
+    embedNewHanover(app, require('../reports/new-hanover.json'));
+    await app.run('regionInitialized = false; loadInventory()');
+    assert.equal(app.getElement('region-select').value, 'NC');
+    assert.equal(app.getElement('board-select').value, 'New Hanover');
+    assert.equal(app.run('selectedListing'), 'all');
+    assert.equal(app.run('stores.length'), 9);
+    assert.deepEqual(calls, ['inventory-nc.json']);
+    app.getElement('region-select').value = 'VA';
+    await app.run('filterByRegion()');
+    assert.equal(app.run('selectedBoard'), 'all');
+    assert.equal(app.run('selectedRegion'), 'VA');
+});
+
+test('opening a board can clear an empty location default but keeps an explicit Allocation choice', async () => {
+    const app = application(async url => url.includes('ipapi.co')
+        ? response({ latitude: 34.22, longitude: -77.94 })
+        : response([ncRow('Wake', '18366', '1')]));
+    embedNewHanover(app, require('../reports/new-hanover.json'));
+    await app.run('regionInitialized = false; loadInventory()');
+    assert.equal(app.run('selectedListing'), 'Allocation');
+    selectBoard(app, 'New Hanover');
+    assert.equal(app.getElement('listing-select').value, 'all');
+    assert.equal(app.run('stores.length'), 9);
+    selectBoard(app, 'Wake');
+    app.getElement('listing-select').value = 'Allocation';
+    app.run('filterByListing()');
+    selectBoard(app, 'New Hanover');
+    assert.equal(app.getElement('listing-select').value, 'Allocation');
+    assert.match(app.getElement('empty-message').textContent, /New Hanover.*All Types/);
+});
+
+test('a partial or mismatched ABCGo snapshot cannot clear Wake or supply misleading counts', async () => {
+    for (const change of [
+        ({ stock }) => stock.pop(),
+        ({ stock }) => stock[0]['bt.quantity']++,
+        ({ stock }) => stock.push(stock[0]),
+        ({ stock }) => { stock[0]['bt.storeurl'] = 'https://example.com/'; },
+        ({ stock }) => { stock[0]['bt.storeId'] = 'newhanover-store-003'; },
+        ({ stock }) => { stock[0]['@timestamp'] = '2000-01-01T00:00:00Z'; },
+        ({ watch }) => watch.pop(),
+        ({ watch }) => { watch.find(p => p.status === 'no_exact_match').status = 'out_of_stock'; },
+        ({ watch }) => { watch.find(p => p.status === 'no_exact_match').quantity = 0; }
+    ]) {
+        const data = structuredClone(require('../reports/new-hanover.json'));
+        change(data);
+        const app = application(async () => response([ncRow('Wake', '17720', '1')]));
+        embedNewHanover(app, data);
+        await app.run("selectedRegion = 'NC'; loadInventory()");
+        assert.equal(app.getElement('error').hidden, true);
+        assert.equal(app.getElement('newhanover-coverage').hidden, true);
+        assert.equal(app.getElement('total-items').textContent, '3');
+        assert.equal(app.run('stores.length'), 1);
+    }
+});
+
+test('a New Hanover search without any exact matches leaves inventory unknown', async () => {
+    const watch = require('../reports/new-hanover.json').watch.map(({productId, productName, observedAt}) =>
+        ({ productId, productName, observedAt, status: 'no_exact_match' }));
+    const app = application(async () => response([ncRow('Wake', '17720', '1')]));
+    embedNewHanover(app, { watch, stock: [] });
+    await app.run("selectedRegion = 'NC'; loadInventory()");
+    selectBoard(app, 'New Hanover');
+    assert.equal(app.getElement('total-items').textContent, 'Unknown');
+    assert.match(app.getElement('empty-message').textContent, /Stock is unknown/);
+    assert.equal(app.getElement('freshness-label').textContent, 'Last searched:');
+    selectBoard(app, 'Wake');
+    assert.equal(app.getElement('total-items').textContent, '3');
+});
+
+test('regional imports replace New Hanover shopper rows without borrowing their check times', async () => {
+    const report = require('../reports/new-hanover.json');
+    const app = application(async () => response(report.stock));
+    embedNewHanover(app, report);
+    await app.run("selectedRegion = 'NC'; loadInventory()");
+    assert.equal(app.getElement('newhanover-coverage').hidden, true);
+    assert.equal(app.getElement('last-updated').textContent, 'Not available');
+    assert.equal(app.run('allInventory.length'), report.stock.length);
+    assert.equal(app.getElement('bottle-label').textContent, 'To verify:');
+});
+
+test('a clock behind the ABCGo report never shows a future time as a completed check', async () => {
+    const app = application(async () => response([]));
+    embedNewHanover(app, require('../reports/new-hanover.json'));
+    await app.run("Date.now = () => 0; selectedRegion = 'NC'; loadInventory()");
+    selectBoard(app, 'New Hanover');
+    assert.equal(app.getElement('last-updated').textContent, 'Not available');
+    const checks = app.getElement('newhanover-products').children;
+    assert.ok(checks.every(row => row.querySelector('time').textContent.includes('Check time unavailable')));
+    let copied;
+    app.context.navigator = { clipboard: { writeText: async value => { copied = value; } } };
+    await app.getElement('newhanover-tools').querySelector('.copy-list').onclick();
+    assert.match(copied, /Check time unavailable/);
 });
 
 test('the site restores every published count from the compact report', () => {
