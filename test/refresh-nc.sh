@@ -44,6 +44,7 @@ refresh() {
 }
 
 bash "$root/scripts/stage-inventory.sh"
+node "$root/scripts/new-hanover.cjs" --prepare "$snapshot"
 if NC_BOARDS=durham refresh >log 2>&1 || [[ -e calls ]]; then echo 'Allowed removal of Wake'; exit 1; fi
 for bad in '[]' '.[0]["@timestamp"]=null' '.[0]["@timestamp"]="2026-02-31T00:00:00Z"'; do
   jq "$bad" "$snapshot/inventory-va.json" > deploy/inventory-va.json

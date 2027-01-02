@@ -15,6 +15,10 @@ on:
         description: Append dated High Point CSV observations only. Reuse the published reports without store requests.
         type: string
         required: false
+      new_hanover_csv:
+        description: Merge dated New Hanover CSV observations only. No store requests.
+        type: string
+        required: false
   schedule:
     # Every 6 hours, off the top of the hour. Virginia has its own workflow.
     - cron: '17 */6 * * *'
@@ -36,29 +40,30 @@ jobs:
     env:
       CACHED_ONLY: ${{ inputs.cached_only || false }}
       DURHAM_ONLY: ${{ inputs.durham_only || false }}
-      HIGHPOINT_ONLY: ${{ inputs.highpoint_csv != '' }}
+      IMPORT_ONLY: ${{ inputs.highpoint_csv != '' || inputs.new_hanover_csv != '' }}
+      NEW_HANOVER_REQUIRED: ${{ vars.CASK_WATCH_NEWHANOVER }}
       HIGHPOINT_ENABLED: ${{ vars.CASK_WATCH_HIGHPOINT }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
 
       - name: Set up Go
-        if: ${{ !inputs.cached_only }}
+        if: ${{ !inputs.cached_only && inputs.new_hanover_csv == '' }}
         uses: actions/setup-go@v7
         with:
           go-version: '1.25'
 
       - name: Build tracker and NC scraper
-        if: ${{ !inputs.cached_only && env.HIGHPOINT_ONLY != 'true' }}
+        if: ${{ !inputs.cached_only && env.IMPORT_ONLY != 'true' }}
         run: go build -o bin/ ./cmd/tracker ./cmd/nc-scraper
 
       - name: Build offline High Point importer
-        if: env.HIGHPOINT_ONLY == 'true'
+        if: inputs.highpoint_csv != '' && inputs.new_hanover_csv == ''
         run: go build -o bin/ ./cmd/highpoint-import
 
       - name: Restore checks and the last completed NC scan
         id: restore
-        if: env.HIGHPOINT_ONLY != 'true'
+        if: env.IMPORT_ONLY != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/inventory-cache.sh restore
@@ -84,19 +89,20 @@ jobs:
       - name: Validate the last published pair
         run: bash scripts/stage-inventory.sh
 
-      - name: Preserve High Point history or append a dated report
+      - name: Carry forward High Point and New Hanover history and merge dated reports
         env:
           HIGHPOINT_CSV: ${{ inputs.highpoint_csv }}
-        run: bash scripts/prepare-highpoint.sh
+          NEW_HANOVER_CSV: ${{ inputs.new_hanover_csv }}
+        run: bash scripts/prepare-boards.sh
 
       - name: Fetch NC warehouse report
-        if: ${{ !inputs.durham_only && !inputs.cached_only && env.HIGHPOINT_ONLY != 'true' }}
+        if: ${{ !inputs.durham_only && !inputs.cached_only && env.IMPORT_ONLY != 'true' }}
         # A network or format change must not prevent checking known products.
         run: ./bin/nc-scraper -output nc-report.json
         continue-on-error: true
 
       - name: Restore inventory and merge NC catalogs
-        if: env.HIGHPOINT_ONLY != 'true'
+        if: env.IMPORT_ONLY != 'true'
         run: bash scripts/prepare-inventory.sh
 
       - name: Assemble NC reports and carry forward dated Virginia stock
@@ -105,7 +111,7 @@ jobs:
           NC_BOARDS: ${{ vars.NC_BOARDS || 'wake' }}
           NC_WATCH: ${{ vars.NC_WATCH }}
         run: |
-          if [[ "$HIGHPOINT_ONLY" != true ]]; then bash scripts/refresh-nc.sh; fi
+          if [[ "$IMPORT_ONLY" != true ]]; then bash scripts/refresh-nc.sh; fi
           bash scripts/stage-inventory.sh --check-refresh
         # A cold Wake scan is serialized at one request per second.
         timeout-minutes: 165
@@ -142,6 +148,7 @@ jobs:
             nc-catalog.json
             durham-watch.json
             inventory-durham.json
+            new-hanover-history.jsonl
             high-point-history.jsonl
             highpoint-watch.json
             inventory-highpoint.json

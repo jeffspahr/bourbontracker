@@ -32,7 +32,7 @@ The [publisher](../.github/workflows/publish-stock.yml) is off until configured.
 The [publisher](../scripts/publish-stock.cjs) validates the board reports before requesting an identity. These compact reports add a `watch` array and leave the `nc` and `va` commit digests unchanged.
 
 - `inventory-durham.json` combines the artifact's two Durham files when present. The [Pages validator](../scripts/embed-watch.cjs) checks their coverage. An incomplete pair stops publication.
-- `inventory-newhanover.json` uses the same [dated ABCGo observations](../reports/new-hanover.json) as Pages. The publisher checks the location and quantity totals for each product. A search without an exact match carries no quantity. Replaying the report keeps the original check times and makes no requests to ABCGo.
+- `inventory-newhanover.json` and its chat lookup use the same [dated ABCGo observations](../docs/nc-boards.md#new-hanover-imports) as Pages. Both derive the shared watchlist from `new-hanover-history.jsonl` in the selected NC artifact. The CSV also includes supplemental checks. Replaying a publication keeps the original check times and makes no requests to ABCGo.
 
 Deploy support for each board and its lookup in the stock service first. Run **Publish regional stock** on `main` to add a missing board to the current publication. A run accepts identical retries but rejects changes to a report it already holds. Publish revised counts with the next regional run.
 

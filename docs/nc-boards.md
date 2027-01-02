@@ -1,6 +1,6 @@
 # North Carolina ABC board coverage
 
-Cask Watch combines local board results under North Carolina. The production Wake and Virginia reports remain compatible with clients that only support those regions. The website adds Durham and High Point watchlists from the same numbered refresh and a separate dated report for New Hanover. Select **North Carolina** and choose an **ABC board** when multiple boards are covered. The picker, list, map and totals filter the saved file locally. A missing result can mean a board did not check that bottle. Switching boards keeps the selected bottle visible even when the new board has no report.
+Cask Watch combines local board results under North Carolina. The production Wake and Virginia reports remain compatible with clients that only support those regions. The website adds Durham, High Point and New Hanover from the same numbered refresh. Each board keeps its own original observation times. Select **North Carolina** and choose an **ABC board** when multiple boards are covered. The picker, list, map and totals filter the saved file locally. A missing result can mean a board did not check that bottle. Switching boards keeps the selected bottle visible even when the new board has no report.
 
 ## Board coverage
 
@@ -9,7 +9,7 @@ Cask Watch combines local board results under North Carolina. The production Wak
 | [Wake](https://wakeabc.com/search-our-inventory/) | Search by five-digit NC code, store address, quantity and bottle price | Existing catalog tracker. Shelf history and confidence apply only to Wake. |
 | [Durham](https://www.durhamabc.com/products/18366) | Per-code pages with a PLU, store table, board totals and prices | Opt-in live watchlist. Store IDs and addresses must agree with the [store directory](https://www.durhamabc.com/stores). [Drops](https://www.durhamabc.com/drops) are events, separate from stock. |
 | [High Point](https://highpointabc.com/pages/view-inventory) | Per-code counts for seven stores, sizes and prices | [Manually checked watchlist and downloadable history](#high-point-stock-reports). The report does not distinguish customer channels. |
-| [New Hanover](https://nh.abcgo.app/) | Product totals and nine [store locations](https://www.newhanovercountyabc.com/locations-hours/). | [Manual ABCGo watchlist](#new-hanover-imports). All counts need verification. The board also takes [monthly store counts](inventory-access.md#new-hanover). |
+| [New Hanover](https://nh.abcgo.app/) | Product totals and nine [store locations](https://www.newhanovercountyabc.com/locations-hours/). | [Dated ABCGo checks and history](#new-hanover-imports). All counts need verification. The board also takes [monthly store counts](inventory-access.md#new-hanover). |
 | [Mecklenburg](https://www.meckabc.com/) | Public product search. Its [search code](https://www.meckabc.com/_assets_/js/scripts.js) uses a provider whose [crawler rules](https://cms.revize.com/robots.txt) disallow automated requests. | Manual search. Look for an independent export. |
 | [Greensboro](https://www.greensboroabc.com/) | The [shop FAQ](https://shop.greensboroabc.com/faq) limits online availability of allocated products. The [shop terms](https://shop.greensboroabc.com/terms-of-service) require consent for redistribution. | Manual lookup only. |
 | [NC warehouse](https://abc2.nc.gov/StoresBoards/Stocks) | Product codes, listings and cases at the state warehouse | Catalog metadata only. A zero case count cannot clear a store's bottles. |
@@ -135,9 +135,45 @@ The [Commission list](https://abc2.nc.gov/StoresBoards/BoardList) identifies the
 
 ## New Hanover imports
 
-The [dated ABCGo snapshot](../reports/new-hanover.json) covers the same 15 codes as Durham and High Point. Each time records when we read the public search or store table. The board does not show when stores counted the bottles. All New Hanover counts appear under **To verify**. A search without an exact product and size has no quantity.
+On [New Hanover](https://caskwatch.com/?board=newhanover), expand the watchlist and choose **Download history (CSV)**. Each line records one search result for an exact NC product and size. A blank store count is unknown. All reported quantities need verification. Stores 001 and 011 also fill permit orders. [ABCGo](https://nh.abcgo.app/) mentions weekly deliveries but gives no store count time. Search times are UTC in the file and local on the map.
 
-Match each positive result by NC code, size and street. Check the number of stores and sum of their quantities against the search totals. Use the board directory address for Castle Hayne (6015). Deployments embed the saved report without contacting ABCGo or changing any times. Automated access remains paused after HTTP 403.
+![New Hanover watchlist with the history download](../screenshots/new-hanover-history.png)
+
+The [first report](../reports/new-hanover.json) used Durham and High Point’s 15 products so the same labels and sizes could be compared across counties. The installed Stash client expects 15 checks. This is a client constraint. ABCGo has no published 15-item limit that we could verify. Extra NC catalog codes go into history as **supplemental**. They stay out of the map and Stash totals. For example, Woodford Reserve 750 ml (27127) is distinct from the watched liter (23241).
+
+### Supply new observations
+
+The [existing refresh](../.github/workflows/inventory-refresh.yml) automatically merges [supplied rows](../reports/new-hanover-checks.csv) on each run. For an immediate update, a trusted producer with Actions access can send the same CSV to the existing workflow. This mode imports only the supplied observations and saved files. It skips store requests, warehouse checks and changes to any board’s request cache.
+
+```sh
+gh workflow run inventory-refresh.yml --ref main --repo jeffspahr/bourbontracker \
+  --field new_hanover_csv=@checks.csv
+```
+
+Use this exact header. The example replays two original observations and therefore adds nothing.
+
+```csv
+code,observed_at,status,price_cents,reported_total,reported_stores,counts
+17720,2027-01-02T01:21:19.368Z,stocked,6995,1,1,002:1
+18366,2027-01-02T01:22:18.016Z,no_exact_match,,,,
+```
+
+- Use the verified five-digit NC code and the actual UTC search time. Keep one product per line. Supply only these unquoted fields. Keep private information, page contents and credentials out of public reports.
+- For `stocked`, match the exact size, product code and street. Record positive counts as space-separated pairs such as `001:7 011:5`. Use the directory address for Castle Hayne (6015). Distinct stores and their sum must match the independent search totals. For `no_exact_match`, leave all four numeric and store fields empty. A failed search, access refusal or missing detail page supplies no observation.
+- The latest result per code replaces that code alone. A later check with the same values is a new observation. Exact replays are ignored. Older new rows, contradictions and invalid batches stop the import before publication. Keep monthly physical counts and archived modification dates separate from these searches.
+
+### Cadence and rollout
+
+ABCGo polling is paused after a [403 on a product lookup](inventory-access.md#new-hanover). Refresh, deployment, history downloads and Stash make **zero** ABCGo requests. The shopper interface has no verified numerical rate allowance. For direct review, allow at least a day per product and a minute between search and store-detail actions. Those are Cask Watch precautions. Honor any longer provider delay. Stop on a denial, challenge or throttling. A successful form search does not clear an automated access stop.
+
+The following commands read a locally downloaded `inventory-N` artifact without contacting stores. The review queue uses the latest real observation for each code.
+
+```sh
+node scripts/new-hanover.cjs --check snapshots/inventory-N
+node scripts/new-hanover.cjs --due snapshots/inventory-N
+```
+
+The first release bootstraps the dated January 1 checks. After verifying the first successful `inventory-N` contains `new-hanover-history.jsonl`, set the repository variable `CASK_WATCH_NEWHANOVER=true`. Refresh, Pages and Stash then refuse a missing history file. Subsequent successful NC artifacts carry the ledger forward. Download a backup before an extended pause because GitHub retains each individual artifact for up to 90 days. If a release is incomplete, restore its history from a verified backup before the next publication. Keep the original dates.
 
 ### Local exports
 

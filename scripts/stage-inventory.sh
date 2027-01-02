@@ -53,6 +53,7 @@ if [[ $snapshot == . ]]; then
   root=$(cd "$(dirname "$0")/.." && pwd)
   node -e 'require(process.argv[1]).durhamReport(".")' "$root/scripts/publish-stock.cjs"
   node "$root/scripts/highpoint.cjs" .
+  node "$root/scripts/new-hanover.cjs" --check .
   exit 0
 fi
 
